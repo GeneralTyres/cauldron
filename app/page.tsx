@@ -29,13 +29,17 @@ import { ProcessNode as ProcessNodeComponent } from '@/app/components/ProcessNod
 import { ComponentPalette } from '@/app/components/ComponentPalette';
 import { SettingsDrawer } from '@/app/components/SettingsDrawer';
 import { ValidationPanel } from '@/app/components/ValidationPanel';
+import { ReactorResultsDialog } from '@/app/components/Reactor/ReactorResultsDialog';
+import { LoadProcessDialog } from '@/app/components/LoadProcessDialog';
 import { calculateProcess } from '@/app/lib/calculate';
 import { validateProcess, logValidationWarnings, type ProcessValidation } from '@/app/lib/validation';
+import { saveProcess, loadProcess } from '@/app/lib/processStorage';
 
 // Create node types with validation context and settings handler
 const createNodeTypes = (
   validation: ProcessValidation | null,
-  onNodeSettingsClick: (nodeId: string) => void
+  onNodeSettingsClick: (nodeId: string) => void,
+  onNodeResultsClick?: (nodeId: string) => void
 ) => {
   const validationMap = new Map<string, import('@/app/lib/validation').NodeValidation>();
   if (validation) {
@@ -50,6 +54,11 @@ const createNodeTypes = (
         {...props}
         validation={validationMap.get(props.id) ?? null}
         onSettingsClick={() => onNodeSettingsClick(props.id)}
+        onResultsClick={
+          props.data.componentType === 'reactor' && onNodeResultsClick
+            ? () => onNodeResultsClick(props.id)
+            : undefined
+        }
       />
     ),
   };
@@ -61,7 +70,11 @@ export default function Home() {
   const reactFlowWrapper = useRef<HTMLDivElement>(null);
   const [reactFlowInstance, setReactFlowInstance] = useState<any>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedReactorNodeId, setSelectedReactorNodeId] = useState<string | null>(null);
   const [validation, setValidation] = useState<ProcessValidation | null>(null);
+  const [isLoadDialogOpen, setIsLoadDialogOpen] = useState(false);
+  const [loadedProcessId, setLoadedProcessId] = useState<string | null>(null);
+  const [loadedProcessName, setLoadedProcessName] = useState<string | null>(null);
   const edgeReconnectSuccessful = useRef(true);
 
   // Initialize validation on mount and when nodes/edges change
@@ -69,15 +82,40 @@ export default function Home() {
     setValidation(validateProcess(nodes, edges));
   }, [nodes, edges]);
 
+  // Clear loaded process tracking when canvas is cleared
+  useEffect(() => {
+    if (nodes.length === 0 && edges.length === 0) {
+      setLoadedProcessId(null);
+      setLoadedProcessName(null);
+    }
+  }, [nodes.length, edges.length]);
+
   // Handle node changes (drag, position updates, etc.)
   const onNodesChange: OnNodesChange = useCallback((changes) => {
+    // Find IDs of nodes being removed
+    const removedNodeIds = new Set<string>();
+    changes.forEach((change) => {
+      if (change.type === 'remove' && change.id) {
+        removedNodeIds.add(change.id);
+      }
+    });
+
+    // Remove edges connected to deleted nodes
+    if (removedNodeIds.size > 0) {
+      setEdges((eds) =>
+        eds.filter(
+          (edge) => !removedNodeIds.has(edge.source) && !removedNodeIds.has(edge.target)
+        ) as ProcessEdge[]
+      );
+    }
+
+    // Apply node changes
     setNodes((nds) => {
       const newNodes = applyNodeChanges(changes, nds) as ProcessNode[];
-      // Update validation when nodes change (e.g., ports added/removed)
-      setValidation(validateProcess(newNodes, edges));
+      // Validation will be updated by useEffect when nodes/edges change
       return newNodes;
     });
-  }, [edges]);
+  }, []);
 
   // Handle edge changes (delete, etc.)
   const onEdgesChange: OnEdgesChange = useCallback((changes) => {
@@ -235,6 +273,11 @@ export default function Home() {
     setSelectedNodeId(nodeId);
   }, []);
 
+  // Handle reactor results click
+  const handleReactorResultsClick = useCallback((nodeId: string) => {
+    setSelectedReactorNodeId(nodeId);
+  }, []);
+
   // Handle node data updates from settings drawer
   const handleNodeUpdate = useCallback(
     (nodeId: string, updates: Partial<BaseComponentData>) => {
@@ -300,17 +343,92 @@ export default function Home() {
     [reactFlowInstance]
   );
 
+  // Handle save process
+  const handleSaveProcess = useCallback(() => {
+    const defaultName = loadedProcessName || '';
+    const name = window.prompt('Enter a name for this process:', defaultName);
+    if (!name || name.trim() === '') {
+      return; // User cancelled or entered empty name
+    }
+
+    try {
+      saveProcess(name.trim(), nodes, edges, loadedProcessId);
+      // If we have a loaded process ID, we're updating that process (even if name changed)
+      if (loadedProcessId) {
+        // Keep tracking the same process, update the name
+        setLoadedProcessName(name.trim());
+      } else {
+        // Saved as new process - clear tracking since we don't know the new ID
+        setLoadedProcessId(null);
+        setLoadedProcessName(null);
+      }
+      alert('Process saved successfully!');
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'Failed to save process.');
+    }
+  }, [nodes, edges, loadedProcessId, loadedProcessName]);
+
+  // Handle load process
+  const handleLoadProcess = useCallback(() => {
+    setIsLoadDialogOpen(true);
+  }, []);
+
+  // Handle process loaded from dialog
+  const handleProcessLoaded = useCallback(
+    (processId: string) => {
+      const loaded = loadProcess(processId);
+      if (!loaded) {
+        alert('Failed to load process.');
+        return;
+      }
+
+      // Replace nodes and edges
+      setNodes(loaded.nodes);
+      setEdges(loaded.edges);
+      
+      // Track the loaded process ID and name
+      setLoadedProcessId(loaded.id);
+      setLoadedProcessName(loaded.name);
+      
+      // Close any open dialogs/drawers
+      setSelectedNodeId(null);
+      setSelectedReactorNodeId(null);
+      
+      // Fit view to show all nodes
+      if (reactFlowInstance && loaded.nodes.length > 0) {
+        setTimeout(() => {
+          reactFlowInstance.fitView({ padding: 0.2, duration: 300 });
+        }, 100);
+      }
+    },
+    [reactFlowInstance]
+  );
+
   return (
     <ReactFlowProvider>
       <div className="relative h-screen w-screen bg-gray-50">
-        {/* Calculate Button */}
-        <button
-          onClick={handleCalculate}
-          disabled={validation?.hasFlowErrors ?? false}
-          className="absolute top-4 right-4 z-10 rounded-lg px-4 py-2 font-semibold text-white shadow-md transition-colors disabled:bg-gray-400 disabled:cursor-not-allowed bg-blue-600 hover:bg-blue-700"
-        >
-          Calculate
-        </button>
+        {/* Action Buttons */}
+        <div className="absolute top-4 right-4 z-10 flex gap-2">
+          <button
+            onClick={handleSaveProcess}
+            className="rounded-lg px-4 py-2 font-semibold text-white shadow-md transition-colors bg-green-600 hover:bg-green-700"
+          >
+            Save Process
+          </button>
+          <button
+            onClick={handleLoadProcess}
+            className="rounded-lg px-4 py-2 font-semibold text-white shadow-md transition-colors bg-purple-600 hover:bg-purple-700"
+          >
+            Load Process
+          </button>
+          <button
+            onClick={handleCalculate}
+            disabled={validation?.hasFlowErrors ?? false}
+            className="rounded-lg px-4 py-2 font-semibold text-white shadow-md transition-colors disabled:bg-gray-400 disabled:cursor-not-allowed bg-blue-600 hover:bg-blue-700"
+          >
+            Calculate
+          </button>
+        </div>
 
         {/* Component Palette */}
         <ComponentPalette onDragStart={onDragStart} onDragEnd={onDragEnd} />
@@ -321,6 +439,22 @@ export default function Home() {
           nodeData={selectedNodeId ? nodes.find((n) => n.id === selectedNodeId)?.data ?? null : null}
           onClose={() => setSelectedNodeId(null)}
           onUpdate={handleNodeUpdate}
+        />
+
+        {/* Reactor Results Dialog */}
+        <ReactorResultsDialog
+          nodeId={selectedReactorNodeId}
+          nodeData={selectedReactorNodeId ? nodes.find((n) => n.id === selectedReactorNodeId)?.data ?? null : null}
+          nodes={nodes}
+          edges={edges}
+          onClose={() => setSelectedReactorNodeId(null)}
+        />
+
+        {/* Load Process Dialog */}
+        <LoadProcessDialog
+          isOpen={isLoadDialogOpen}
+          onClose={() => setIsLoadDialogOpen(false)}
+          onLoad={handleProcessLoaded}
         />
 
         {/* React Flow Canvas */}
@@ -335,7 +469,7 @@ export default function Home() {
             onReconnectStart={onReconnectStart}
             onReconnectEnd={onReconnectEnd}
             onInit={setReactFlowInstance}
-            nodeTypes={createNodeTypes(validation, handleNodeSettingsClick)}
+            nodeTypes={createNodeTypes(validation, handleNodeSettingsClick, handleReactorResultsClick)}
             fitView
             className="bg-gray-50"
           >
