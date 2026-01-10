@@ -1,4 +1,4 @@
 export { calculateFeed } from './feed';
-export { calculateReactor } from './reactor';
+export { calculateReactor } from './Reactor/reactor';
 export { calculateOutlet } from './outlet';
 export type { InletProperties } from './types';

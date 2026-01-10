@@ -1,4 +1,4 @@
-import type { OutletProperties } from './process';
+import type { OutletProperties, MassBalance, EnergyBalance } from './process';
 
 /**
  * Calculation result returned by the solver
@@ -10,5 +10,7 @@ export type CalculationResult = {
       [portId: string]: OutletProperties;
     };
     conversion?: number; // For reactors: reaction conversion rate
+    massBalance?: MassBalance; // For reactors: mass balance data
+    energyBalance?: EnergyBalance; // For reactors: energy balance data
   };
 };

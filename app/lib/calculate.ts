@@ -1,11 +1,12 @@
-import type { ProcessNode, ProcessEdge, OutletProperties } from '@/app/types/process';
+import type { ProcessNode, ProcessEdge, OutletProperties, MassBalance, EnergyBalance } from '@/app/types/process';
 import { isFeedComponent, isReactorComponent, isOutletComponent } from '@/app/types/process';
 import type { CalculationResult } from '@/app/types/calculation';
 import { topologicalSort } from './topologicalSort';
 import { calculateFeed } from './calculations/feed';
-import { calculateReactor } from './calculations/reactor';
+import { calculateReactor } from './calculations/Reactor/reactor';
 import { calculateOutlet } from './calculations/outlet';
 import type { InletProperties } from './calculations/types';
+import { printDebugLogs, clearDebugLogs } from './debugLogger';
 
 /**
  * Calculate process outlet properties
@@ -22,6 +23,9 @@ export async function calculateProcess(
   nodes: ProcessNode[],
   edges: ProcessEdge[]
 ): Promise<CalculationResult> {
+  // Clear any previous logs at the start of calculation
+  clearDebugLogs();
+  
   const result: CalculationResult = {};
   
   // Topologically sort nodes to ensure dependencies are calculated first
@@ -80,15 +84,19 @@ export async function calculateProcess(
     // Calculate outlet properties based on component type
     let outletProperties: OutletProperties;
     let conversion: number | undefined;
+    let massBalance: MassBalance | undefined;
+    let energyBalance: EnergyBalance | undefined;
     const componentData = node.data;
     if (isFeedComponent(componentData)) {
       outletProperties = calculateFeed(componentData);
     } else if (isReactorComponent(componentData)) {
       const reactorResult = await calculateReactor(componentData, inletProperties);
-      // Extract conversion before assigning outlet properties
+      // Extract conversion and balances before assigning outlet properties
       conversion = reactorResult.conversion;
-      // Remove conversion from outlet properties (it's not part of OutletProperties type)
-      const { conversion: _, ...outletProps } = reactorResult;
+      massBalance = reactorResult.massBalance;
+      energyBalance = reactorResult.energyBalance;
+      // Remove conversion and balances from outlet properties (they're not part of OutletProperties type)
+      const { conversion: _, massBalance: __, energyBalance: ___, ...outletProps } = reactorResult;
       outletProperties = outletProps;
     } else if (isOutletComponent(componentData)) {
       outletProperties = calculateOutlet(componentData, inletProperties);
@@ -116,11 +124,20 @@ export async function calculateProcess(
       }
     }
 
-    // Store conversion for reactors
+    // Store conversion and balances for reactors
     if (conversion !== undefined) {
       result[node.id].conversion = conversion;
     }
+    if (massBalance !== undefined) {
+      result[node.id].massBalance = massBalance;
+    }
+    if (energyBalance !== undefined) {
+      result[node.id].energyBalance = energyBalance;
+    }
   }
+  
+  // Print all accumulated debug logs at the end
+  await printDebugLogs();
   
   return result;
 }

@@ -3,12 +3,12 @@ import type { ParameterKey } from './parameters';
 import type { Unit } from '../lib/units';
 
 /**
- * Concentration of a substance
+ * Concentration of a substance (treated as mole fraction)
  */
 export type Concentration = {
   substance: string;  // e.g., "N2", "H2", "NH3"
   value: number;
-  unit: string;       // e.g., "mol/L", "mol/m^3", "mol%"
+  unit: string;       // e.g., "fraction", "percent"
 };
 
 /**
@@ -35,6 +35,37 @@ export type OutletProperties = {
 };
 
 /**
+ * Mass balance data for reactors
+ */
+export type MassBalance = {
+  inletMolarFlows: Record<string, number>; // species → molar flow (mol/s)
+  outletMolarFlows: Record<string, number>; // species → molar flow (mol/s)
+  totalInletFlow: number; // Total inlet molar flow (mol/s)
+  totalOutletFlow: number; // Total outlet molar flow (mol/s)
+  closureError: number; // Difference between inlet and outlet (mol/s)
+  closureErrorPercent: number; // Percentage error
+  totalInletMassFlow?: number; // Total inlet mass flow (kg/s)
+  totalOutletMassFlow?: number; // Total outlet mass flow (kg/s)
+  massClosureError?: number; // Difference between inlet and outlet (kg/s)
+  massClosureErrorPercent?: number; // Percentage error (mass basis)
+  pressure?: number; // Pressure (Pa)
+};
+
+/**
+ * Energy balance data for reactors
+ */
+export type EnergyBalance = {
+  enthalpyIn: number; // Total inlet enthalpy (J/s)
+  enthalpyOut: number; // Total outlet enthalpy (J/s)
+  reactionHeat: number; // Heat from reaction (J/s)
+  closureError: number; // Energy balance error (J/s)
+  closureErrorPercent: number; // Percentage error
+  deltaH_rxn: number; // Reaction enthalpy (J/mol)
+  temperatureIn?: number; // Inlet temperature (K)
+  temperatureOut?: number; // Outlet temperature (K)
+};
+
+/**
  * Base component data - all unit operations must conform to this
  */
 export type BaseComponentData = {
@@ -46,6 +77,8 @@ export type BaseComponentData = {
   calculated: {
     outlets: Record<string, OutletProperties>;
     conversion?: number; // For reactors: reaction conversion rate
+    massBalance?: MassBalance; // For reactors: mass balance data
+    energyBalance?: EnergyBalance; // For reactors: energy balance data
   };
 };
 

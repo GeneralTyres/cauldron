@@ -1,4 +1,5 @@
 import type { ProcessNode, ProcessEdge, Port } from '../types/process';
+import { reconstructUnit } from './units';
 
 /**
  * Saved process structure stored in localStorage
@@ -129,8 +130,33 @@ export function saveProcess(
 }
 
 /**
+ * Reconstruct Unit objects in node parameters
+ */
+function reconstructNodeParameters(node: ProcessNode): ProcessNode {
+  const reconstructedParameters: Record<string, any> = {};
+  
+  // Reconstruct all parameter Unit objects
+  if (node.data.parameters) {
+    for (const [key, value] of Object.entries(node.data.parameters)) {
+      if (value) {
+        reconstructedParameters[key] = reconstructUnit(value);
+      }
+    }
+  }
+  
+  return {
+    ...node,
+    data: {
+      ...node.data,
+      parameters: reconstructedParameters,
+    },
+  };
+}
+
+/**
  * Load a process by ID
  * Returns null if process not found
+ * Reconstructs Unit objects from plain objects after deserialization
  */
 export function loadProcess(id: string): { nodes: ProcessNode[]; edges: ProcessEdge[]; id: string; name: string } | null {
   const processes = getSavedProcesses();
@@ -140,16 +166,19 @@ export function loadProcess(id: string): { nodes: ProcessNode[]; edges: ProcessE
     return null;
   }
 
-  // Ensure calculated values are initialized to empty state
-  const nodes = process.nodes.map((node) => ({
-    ...node,
-    data: {
-      ...node.data,
-      calculated: {
-        outlets: {},
+  // Reconstruct Unit objects in parameters and ensure calculated values are initialized
+  const nodes = process.nodes.map((node) => {
+    const reconstructed = reconstructNodeParameters(node);
+    return {
+      ...reconstructed,
+      data: {
+        ...reconstructed.data,
+        calculated: {
+          outlets: {},
+        },
       },
-    },
-  }));
+    };
+  });
 
   return {
     nodes,

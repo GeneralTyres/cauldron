@@ -6,7 +6,7 @@ import type { ParameterKey } from '../types/parameters';
 import { getParameterDefinition } from '../types/parameters';
 import type { Unit } from '../lib/units';
 import { ParametersSection } from './ComponentSettings/ParametersSection';
-import { ConcentrationsSection } from './ComponentSettings/ConcentrationsSection';
+import { FractionsSection } from './ComponentSettings/ConcentrationsSection';
 
 type SettingsDrawerProps = {
   nodeId: string | null;
@@ -124,9 +124,9 @@ export function SettingsDrawer({ nodeId, nodeData, onClose, onUpdate }: Settings
             />
           )}
 
-          {/* Concentrations Section (for feed components) */}
+          {/* Mole Fractions Section (for feed components) */}
           {nodeData?.componentType === 'feed' && (
-            <ConcentrationsSection
+            <FractionsSection
               concentrations={concentrations}
               onConcentrationsChange={setConcentrations}
             />

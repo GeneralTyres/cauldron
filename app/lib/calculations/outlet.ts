@@ -82,7 +82,7 @@ export function calculateOutlet(
   const concentrations = Array.from(concentrationMap.entries()).map(([substance, data]) => ({
     substance,
     value: totalFlow > 0 ? data.total / totalFlow : 0,
-    unit: inletProperties[0]?.concentrations.find(c => c.substance === substance)?.unit || 'mol/L',
+    unit: inletProperties[0]?.concentrations.find(c => c.substance === substance)?.unit || 'fraction',
   }));
 
   return {

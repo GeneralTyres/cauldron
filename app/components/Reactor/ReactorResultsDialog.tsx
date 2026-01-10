@@ -6,8 +6,14 @@ import type { InletProperties } from '../../lib/calculations/types';
 import { getParameterValue, getParameterDefinition } from '../../types/parameters';
 import { toSI, fromSI, unit } from '../../lib/units';
 import { loadCompounds, loadReactions, findReaction, type Reaction } from '../../lib/csvLoader';
+import { ReactionInfo } from './ReactionInfo';
+import { MassBalanceSection } from './MassBalanceSection';
+import { EnergyBalanceSection } from './EnergyBalanceSection';
+import { BalanceFlowDiagram } from './BalanceFlowDiagram';
 import { Card } from '../Common/Card';
 import { DetailRow } from '../Common/DetailRow';
+import { calculateArrheniusRateConstant, calculateReactionRate, getReactionKinetics } from '../../lib/calculations/Reactor/reactionRate';
+import { R_GAS } from '../../lib/calculations/Reactor/constants';
 
 type ReactorResultsDialogProps = {
   nodeId: string | null;
@@ -59,16 +65,18 @@ function getInletProperties(
  * Format temperature for display (convert K to °C)
  */
 function formatTemperature(kelvin: number): string {
-  const celsius = kelvin - 273.15;
-  return `${celsius.toFixed(1)} °C`;
+  const tempUnit = unit(kelvin, 'K');
+  const tempCelsius = fromSI(tempUnit, 'degC');
+  return `${tempCelsius.value?.toFixed(1) ?? kelvin.toFixed(1)} °C`;
 }
 
 /**
  * Format pressure for display (convert Pa to bar)
  */
 function formatPressure(pascal: number): string {
-  const bar = pascal / 100000;
-  return `${bar.toFixed(2)} bar`;
+  const pressureUnit = unit(pascal, 'Pa');
+  const pressureBar = fromSI(pressureUnit, 'bar');
+  return `${pressureBar.value?.toFixed(2) ?? pascal.toFixed(2)} bar`;
 }
 
 /**
@@ -173,7 +181,8 @@ export function ReactorResultsDialog({
 
   if (!isOpen || !nodeData) return null;
 
-  const conversion = nodeData.calculated.conversion ?? 0;
+  const massBalance = nodeData.calculated.massBalance;
+  const energyBalance = nodeData.calculated.energyBalance;
 
   // Calculate additional metrics
   const totalInletFlow = inletProperties.reduce((sum, inlet) => sum + inlet.flow, 0);
@@ -202,24 +211,50 @@ export function ReactorResultsDialog({
     for (const inlet of inletProperties) {
       if (inlet.flow <= 0 || inlet.concentrations.length === 0) continue;
 
-      // Calculate density from concentrations
-      let density = 0;
+      // Convert concentrations to mole fractions (same approach as main reactor calculation)
+      const moleFractions = new Map<string, number>();
+      let totalRatio = 0;
+      
       for (const conc of inlet.concentrations) {
         const compound = compounds.get(conc.substance);
+        if (!compound) continue;
+        
+        const unit = conc.unit.toLowerCase();
+        let ratio: number;
+        
+        if (unit === 'fraction') {
+          ratio = conc.value;
+        } else if (unit === 'percent') {
+          ratio = conc.value / 100;
+        } else {
+          // Unknown unit, skip
+          continue;
+        }
+        
+        moleFractions.set(conc.substance, ratio);
+        totalRatio += ratio;
+      }
+      
+      if (totalRatio <= 0) continue;
+      
+      // Normalize to get true mole fractions
+      for (const [substance, ratio] of moleFractions.entries()) {
+        moleFractions.set(substance, ratio / totalRatio);
+      }
+      
+      // Calculate mixture MW: MW_mix = Σ(y_i × MW_i)
+      let mixtureMW = 0;
+      for (const [substance, y_i] of moleFractions.entries()) {
+        const compound = compounds.get(substance);
         if (compound) {
-          const siConc = conc.unit === 'mol/L' || conc.unit === 'mol/l' ? conc.value * 1000 : conc.value;
           const mwKgPerMol = compound.molecularWeight / 1000;
-          density += siConc * mwKgPerMol;
+          mixtureMW += y_i * mwKgPerMol;
         }
       }
-
-      if (density > 0) {
-        const volumetricFlow = inlet.flow / density;
-        let inletMolarFlow = 0;
-        for (const conc of inlet.concentrations) {
-          const siConc = conc.unit === 'mol/L' || conc.unit === 'mol/l' ? conc.value * 1000 : conc.value;
-          inletMolarFlow += siConc * volumetricFlow;
-        }
+      
+      if (mixtureMW > 0) {
+        // Calculate total molar flow: ṅ_total = ṁ / MW_mix
+        const inletMolarFlow = inlet.flow / mixtureMW;
         totalMassFlow += inlet.flow;
         totalMolarFlow += inletMolarFlow;
       }
@@ -234,10 +269,9 @@ export function ReactorResultsDialog({
   const molarFlow = avgMW > 0 && totalInletFlow > 0 ? totalInletFlow / avgMW : 0;
 
   // Calculate volumetric flow (ideal gas law: V = nRT/P)
-  const R = 8.314; // J/(mol·K) = Pa·m³/(mol·K)
   const volumetricFlow =
     molarFlow > 0 && reactorTemp > 0 && reactorPressure > 0
-      ? (molarFlow * R * reactorTemp) / reactorPressure
+      ? (molarFlow * R_GAS * reactorTemp) / reactorPressure
       : 0;
 
   // Get residence time
@@ -253,27 +287,51 @@ export function ReactorResultsDialog({
     }
   }
 
-  // Calculate reaction rate (mockup - simplified)
+  // Calculate reaction rate using proper Arrhenius kinetics
   let reactionRate = 0;
   if (reaction && molarFlow > 0 && reactorTemp > 0 && reactorPressure > 0) {
-    // Simplified: rate = k * C_a^a * C_b^b * T * P
     const firstInlet = inletProperties[0];
     if (firstInlet && firstInlet.concentrations.length > 0) {
-      const concMap = new Map<string, number>();
+      // Convert mole fractions to SI units (mol/m³) using ideal gas law
+      // First get mole fractions
+      const moleFractions = new Map<string, number>();
+      let totalRatio = 0;
       for (const conc of firstInlet.concentrations) {
-        const siConc = conc.unit === 'mol/L' || conc.unit === 'mol/l' ? conc.value * 1000 : conc.value;
-        concMap.set(conc.substance, siConc);
+        const unit = conc.unit.toLowerCase();
+        let ratio: number;
+        if (unit === 'fraction') {
+          ratio = conc.value;
+        } else if (unit === 'percent') {
+          ratio = conc.value / 100;
+        } else {
+          continue; // Skip unknown units
+        }
+        moleFractions.set(conc.substance, ratio);
+        totalRatio += ratio;
+      }
+      
+      // Normalize
+      for (const [substance, ratio] of moleFractions.entries()) {
+        moleFractions.set(substance, ratio / totalRatio);
+      }
+      
+      // Convert to concentrations using ideal gas law: C_i = y_i × P / (R × T)
+      const concMap = new Map<string, number>();
+      for (const [substance, y_i] of moleFractions.entries()) {
+        const siConc = reactorPressure > 0 && reactorTemp > 0 
+          ? (y_i * reactorPressure) / (R_GAS * reactorTemp)
+          : 0;
+        concMap.set(substance, siConc);
       }
 
-      let rateProduct = reaction.k;
-      for (let i = 0; i < reaction.reagents.length; i++) {
-        const reagent = reaction.reagents[i];
-        const coeff = reaction.stoichiometry[i];
-        const conc = concMap.get(reagent) || 0;
-        rateProduct *= Math.pow(conc, coeff);
-      }
-      rateProduct *= reactorTemp * reactorPressure;
-      reactionRate = rateProduct;
+      // Get reaction kinetics parameters
+      const { k0, Ea } = getReactionKinetics(reaction);
+      
+      // Calculate Arrhenius rate constant
+      const kT = calculateArrheniusRateConstant(k0, Ea, reactorTemp);
+      
+      // Calculate reaction rate using power law (or equilibrium mode)
+      reactionRate = calculateReactionRate(kT, reaction, concMap, reactorTemp);
     }
   }
 
@@ -282,9 +340,21 @@ export function ReactorResultsDialog({
   if (reaction && inletProperties.length > 0) {
     const firstInlet = inletProperties[0];
     if (firstInlet && firstInlet.concentrations.length > 0) {
+      // Convert mole fractions to concentrations using ideal gas law: C_i = y_i × P / (R × T)
       const concMap = new Map<string, number>();
       for (const conc of firstInlet.concentrations) {
-        const siConc = conc.unit === 'mol/L' || conc.unit === 'mol/l' ? conc.value * 1000 : conc.value;
+        const unit = conc.unit.toLowerCase();
+        let moleFraction: number;
+        if (unit === 'fraction') {
+          moleFraction = conc.value;
+        } else if (unit === 'percent') {
+          moleFraction = conc.value / 100;
+        } else {
+          continue; // Skip unknown units
+        }
+        const siConc = reactorPressure > 0 && reactorTemp > 0 
+          ? (moleFraction * reactorPressure) / (R_GAS * reactorTemp)
+          : 0;
         concMap.set(conc.substance, siConc);
       }
 
@@ -304,13 +374,6 @@ export function ReactorResultsDialog({
     }
   }
 
-  // Mockup metrics (stable placeholder values)
-  const selectivity = 96.5; // 95-98% typical range (mockup)
-  const reactionYield = conversion * selectivity / 100;
-  const spaceVelocity = volumetricFlow > 0 && residenceTime > 0 ? 1 / residenceTime : 0;
-  const heatOfReaction = -92; // kJ/mol for Haber process (mockup)
-  const catalystEfficiency = 90; // 85-95% typical range (mockup)
-
   return (
     <>
       {/* Backdrop */}
@@ -323,7 +386,7 @@ export function ReactorResultsDialog({
 
       {/* Dialog */}
       <div
-        className={`fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-full max-w-4xl -translate-x-1/2 -translate-y-1/2 transform overflow-y-auto rounded-lg bg-white shadow-2xl transition-all ${
+        className={`fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-full max-w-7xl -translate-x-1/2 -translate-y-1/2 transform overflow-y-auto rounded-lg bg-white shadow-2xl transition-all ${
           isOpen ? 'scale-100 opacity-100' : 'scale-95 opacity-0'
         }`}
         onClick={(e) => e.stopPropagation()}
@@ -345,27 +408,40 @@ export function ReactorResultsDialog({
         {/* Content */}
         {isOpen && (
           <div className="px-6 py-6">
-            {/* Conversion Rate - Prominent Display */}
-            <div className="mb-6 rounded-lg bg-blue-50 p-6 text-center">
-              <div className="text-sm font-medium text-gray-600">Conversion Rate</div>
-              <div className="mt-2 text-5xl font-bold text-blue-700">
-                {(conversion * 100).toFixed(2)}%
-              </div>
+            {/* Balance Flow Diagram - Top */}
+            <div className="mb-6">
+              <BalanceFlowDiagram
+                massBalance={massBalance}
+                energyBalance={energyBalance}
+                reaction={reaction}
+                conversion={nodeData.calculated.conversion}
+              />
             </div>
 
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-              {/* Reaction Information */}
-              {reaction && (
-                <Card title="Reaction Information">
-                  <DetailRow label="Equation" value={reaction.equation || 'N/A'} layout="inline" />
-                  <DetailRow label="Rate Constant (k)" value={formatScientific(reaction.k)} layout="inline" />
-                  <DetailRow label="Reagents" value={reaction.reagents.join(', ')} layout="inline" />
-                  <DetailRow label="Products" value={reaction.products.join(', ')} layout="inline" />
-                  <DetailRow label="Stoichiometry" value={reaction.stoichiometry.join(' : ')} layout="inline" />
-                </Card>
+            {/* Mass Balance Section */}
+            <div className="mb-6">
+              {massBalance ? (
+                <MassBalanceSection massBalance={massBalance} />
+              ) : (
+                <div className="rounded-lg border border-gray-200 bg-gray-50 p-6 text-center text-gray-500">
+                  Mass balance data not available
+                </div>
               )}
+            </div>
 
-              {/* Process Metrics */}
+            {/* Energy Balance Section */}
+            <div className="mb-6">
+              {energyBalance ? (
+                <EnergyBalanceSection energyBalance={energyBalance} />
+              ) : (
+                <div className="rounded-lg border border-gray-200 bg-gray-50 p-6 text-center text-gray-500">
+                  Energy balance data not available
+                </div>
+              )}
+            </div>
+
+            {/* Process Metrics */}
+            <div className="mb-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
               <Card title="Process Metrics">
                 <DetailRow
                   label="Residence Time"
@@ -385,7 +461,6 @@ export function ReactorResultsDialog({
                 />
               </Card>
 
-              {/* Reaction Metrics */}
               {reaction && (
                 <Card title="Reaction Metrics">
                   <DetailRow
@@ -393,20 +468,14 @@ export function ReactorResultsDialog({
                     value={reactionRate > 0 ? `${formatScientific(reactionRate)} mol/(m³·s)` : 'N/A'}
                   />
                   <DetailRow label="Limiting Reagent" value={limitingReagent} />
+                  {nodeData.calculated.conversion !== undefined && (
+                    <DetailRow
+                      label="Conversion"
+                      value={`${(nodeData.calculated.conversion * 100).toFixed(2)}%`}
+                    />
+                  )}
                 </Card>
               )}
-
-              {/* Additional Metrics (Mockups) */}
-              <Card title="Additional Metrics">
-                <DetailRow label="Selectivity" value={`${selectivity.toFixed(1)}%`} />
-                <DetailRow label="Yield" value={`${(reactionYield * 100).toFixed(1)}%`} />
-                <DetailRow
-                  label="Space Velocity"
-                  value={spaceVelocity > 0 ? `${formatScientific(spaceVelocity)} s⁻¹` : 'N/A'}
-                />
-                <DetailRow label="Heat of Reaction" value={`${heatOfReaction} kJ/mol`} />
-                <DetailRow label="Catalyst Efficiency" value={`${catalystEfficiency.toFixed(1)}%`} />
-              </Card>
             </div>
 
             {/* Inlet Conditions */}
@@ -505,6 +574,13 @@ export function ReactorResultsDialog({
             {inletProperties.length === 0 && outletProperties.length === 0 && (
               <div className="mt-6 rounded-lg border border-yellow-200 bg-yellow-50 p-4 text-center text-yellow-800">
                 No calculation data available. Please run a calculation first.
+              </div>
+            )}
+
+            {/* Reaction Information - Bottom */}
+            {reaction && (
+              <div className="mt-6">
+                <ReactionInfo reaction={reaction} />
               </div>
             )}
           </div>

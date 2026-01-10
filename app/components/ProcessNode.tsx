@@ -145,7 +145,7 @@ export function ProcessNode({ data, selected, validation, onSettingsClick, onRes
                           </div>
                           {calculated.concentrations && calculated.concentrations.length > 0 && (
                             <div className="mt-0.5">
-                              C: {calculated.concentrations.map(c => `${c.substance}=${c.value.toFixed(2)}`).join(', ')}
+                              y: {calculated.concentrations.map(c => `${c.substance}=${c.value.toFixed(3)}`).join(', ')}
                             </div>
                           )}
                         </div>
@@ -188,7 +188,7 @@ export function ProcessNode({ data, selected, validation, onSettingsClick, onRes
                           </div>
                           {calculated.concentrations && calculated.concentrations.length > 0 && (
                             <div className="mt-0.5">
-                              C: {calculated.concentrations.map(c => `${c.substance}=${c.value.toFixed(2)}`).join(', ')}
+                              y: {calculated.concentrations.map(c => `${c.substance}=${c.value.toFixed(3)}`).join(', ')}
                             </div>
                           )}
                         </div>

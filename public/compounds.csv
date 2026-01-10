@@ -1,4 +1,4 @@
-name,molecularWeight,density
-N2,28.014,1.251
-H2,2.016,0.0899
-NH3,17.031,0.771
+name,molecularWeight,density,Cp
+N2,28.014,1.251,29.1
+H2,2.016,0.0899,28.8
+NH3,17.031,0.771,35.1

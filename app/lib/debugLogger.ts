@@ -1,9 +1,19 @@
 /**
- * Debug logger that sends logs to server terminal via API route
+ * Debug logger that accumulates logs and sends them to server terminal via API route
  * Falls back to console.log if API call fails
  */
 
 const DEBUG_ENABLED = process.env.NODE_ENV === 'development';
+
+interface LogEntry {
+  message: string;
+  level: 'log' | 'warn' | 'error';
+}
+
+// Accumulated logs
+const logBuffer: LogEntry[] = [];
+// Flag to prevent multiple concurrent print operations
+let isPrinting = false;
 
 async function logToServer(message: string, level: 'log' | 'warn' | 'error' = 'log') {
   if (!DEBUG_ENABLED) return;
@@ -20,7 +30,7 @@ async function logToServer(message: string, level: 'log' | 'warn' | 'error' = 'l
 }
 
 /**
- * Log a message to both browser console and server terminal
+ * Log a message to browser console and accumulate for later printing
  */
 export function debugLog(message: string, ...args: any[]) {
   const fullMessage = args.length > 0 
@@ -30,12 +40,12 @@ export function debugLog(message: string, ...args: any[]) {
   // Always log to browser console
   console.log(message, ...args);
   
-  // Also send to server terminal
-  logToServer(fullMessage, 'log');
+  // Accumulate for later printing
+  logBuffer.push({ message: fullMessage, level: 'log' });
 }
 
 /**
- * Log a warning to both browser console and server terminal
+ * Log a warning to browser console and accumulate for later printing
  */
 export function debugWarn(message: string, ...args: any[]) {
   const fullMessage = args.length > 0 
@@ -43,11 +53,11 @@ export function debugWarn(message: string, ...args: any[]) {
     : message;
   
   console.warn(message, ...args);
-  logToServer(fullMessage, 'warn');
+  logBuffer.push({ message: fullMessage, level: 'warn' });
 }
 
 /**
- * Log an error to both browser console and server terminal
+ * Log an error to browser console and accumulate for later printing
  */
 export function debugError(message: string, ...args: any[]) {
   const fullMessage = args.length > 0 
@@ -55,5 +65,39 @@ export function debugError(message: string, ...args: any[]) {
     : message;
   
   console.error(message, ...args);
-  logToServer(fullMessage, 'error');
+  logBuffer.push({ message: fullMessage, level: 'error' });
+}
+
+/**
+ * Print all accumulated logs to the server terminal
+ * This should be called at the end of calculations
+ */
+export async function printDebugLogs(): Promise<void> {
+  if (!DEBUG_ENABLED || logBuffer.length === 0 || isPrinting) return;
+
+  isPrinting = true;
+
+  try {
+    // Create a copy of the buffer and clear it immediately to prevent new logs from being added
+    const logsToPrint = [...logBuffer];
+    logBuffer.length = 0;
+
+    // Concatenate all logs into one string, preserving order
+    const combinedMessage = logsToPrint
+      .map(entry => entry.message)
+      .join('\n');
+
+    // Use 'log' as the level for the combined message
+    await logToServer(combinedMessage, 'log');
+  } finally {
+    isPrinting = false;
+  }
+}
+
+/**
+ * Clear accumulated logs without printing
+ */
+export function clearDebugLogs(): void {
+  logBuffer.length = 0;
+  isPrinting = false;
 }
