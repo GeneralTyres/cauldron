@@ -68,7 +68,7 @@ export function FractionsSection({
         {concentrations.map((conc, index) => (
           <FractionInput
             key={index}
-            concentration={conc}
+            moleFraction={conc}
             index={index}
             availableCompounds={availableCompounds}
             onUpdate={updateFraction}

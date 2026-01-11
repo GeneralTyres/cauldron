@@ -3,7 +3,7 @@
 import type { MoleFraction } from '@/app/types/process';
 
 type FractionInputProps = {
-  concentration: MoleFraction;
+  moleFraction: MoleFraction;
   index: number;
   availableCompounds: string[];
   onUpdate: (index: number, field: keyof MoleFraction, value: string | number) => void;
@@ -16,7 +16,7 @@ type FractionInputProps = {
 const fractionUnitOptions = ['fraction', 'percent'];
 
 export function FractionInput({
-  concentration,
+  moleFraction,
   index,
   availableCompounds,
   onUpdate,
@@ -40,7 +40,7 @@ export function FractionInput({
         <div>
           <label className="block text-xs text-gray-600 mb-1">Compound</label>
           <select
-            value={concentration.substance}
+            value={moleFraction.substance}
             onChange={(e) => onUpdate(index, 'substance', e.target.value)}
             className="w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-gray-900"
           >
@@ -58,7 +58,7 @@ export function FractionInput({
             <input
               type="number"
               step="any"
-              value={concentration.value}
+              value={moleFraction.value}
               onChange={(e) => onUpdate(index, 'value', parseFloat(e.target.value) || 0)}
               className="w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-gray-900 placeholder:text-gray-400"
               placeholder="0"
@@ -67,7 +67,7 @@ export function FractionInput({
           <div className="flex-1">
             <label className="block text-xs text-gray-600 mb-1">Unit</label>
             <select
-              value={concentration.unit}
+              value={moleFraction.unit}
               onChange={(e) => onUpdate(index, 'unit', e.target.value)}
               className="w-full rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700"
             >
