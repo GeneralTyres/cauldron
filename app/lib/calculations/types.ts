@@ -1,4 +1,4 @@
-import type { Concentration } from '@/app/types/process';
+import type { MoleFraction } from '@/app/types/process';
 
 /**
  * Inlet properties from connected sources
@@ -13,7 +13,7 @@ export type InletProperties = {
   temperature: number; // K
   pressure: number; // Pa
   flow: number; // mol/s (molar flow) - INTERNAL UNIT
-  concentrations: Concentration[]; // mole fractions
+  concentrations: MoleFraction[]; // mole fractions
 };
 
 /**

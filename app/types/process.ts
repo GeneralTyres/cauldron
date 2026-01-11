@@ -5,7 +5,7 @@ import type { Unit } from '../lib/units';
 /**
  * Concentration of a substance (treated as mole fraction)
  */
-export type Concentration = {
+export type MoleFraction = {
   substance: string;  // e.g., "N2", "H2", "NH3"
   value: number;
   unit: string;       // e.g., "fraction", "percent"
@@ -37,7 +37,7 @@ export type OutletProperties = {
   temperature: number; // K
   pressure: number; // Pa
   flow: number; // kg/s (mass flow) - converted from molar for UI
-  concentrations: Concentration[]; // mole fractions
+  concentrations: MoleFraction[]; // mole fractions
 };
 
 /**
@@ -77,7 +77,7 @@ export type EnergyBalance = {
 export type BaseComponentData = {
   componentType: 'feed' | 'reactor' | 'outlet';
   parameters: Partial<Record<ParameterKey, Unit>>;
-  concentrations: Concentration[];
+  concentrations: MoleFraction[];
   inlets: Port[];
   outlets: Port[];
   calculated: {

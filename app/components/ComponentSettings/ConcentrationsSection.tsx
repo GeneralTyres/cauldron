@@ -1,13 +1,13 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import type { Concentration } from '@/app/types/process';
+import type { MoleFraction } from '@/app/types/process';
 import { FractionInput } from './ConcentrationInput';
 import { loadCompounds } from '@/app/lib/csvLoader';
 
 type FractionsSectionProps = {
-  concentrations: Concentration[];
-  onConcentrationsChange: (concentrations: Concentration[]) => void;
+  concentrations: MoleFraction[];
+  onConcentrationsChange: (concentrations: MoleFraction[]) => void;
 };
 
 export function FractionsSection({
@@ -39,7 +39,7 @@ export function FractionsSection({
     onConcentrationsChange(concentrations.filter((_, i) => i !== index));
   };
 
-  const updateFraction = (index: number, field: keyof Concentration, value: string | number) => {
+  const updateFraction = (index: number, field: keyof MoleFraction, value: string | number) => {
     onConcentrationsChange(
       concentrations.map((conc, i) =>
         i === index ? { ...conc, [field]: value } : conc

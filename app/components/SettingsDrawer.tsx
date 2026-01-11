@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import type { BaseComponentData, Concentration } from '../types/process';
+import type { BaseComponentData, MoleFraction } from '../types/process';
 import type { ParameterKey } from '../types/parameters';
 import { getParameterDefinition } from '../types/parameters';
 import type { Unit } from '../lib/units';
@@ -19,7 +19,7 @@ export function SettingsDrawer({ nodeId, nodeData, onClose, onUpdate }: Settings
   const [parameters, setParameters] = useState<Partial<Record<ParameterKey, Unit>>>({});
   // Track selected display unit for each parameter
   const [selectedUnits, setSelectedUnits] = useState<Partial<Record<ParameterKey, string>>>({});
-  const [concentrations, setConcentrations] = useState<Concentration[]>([]);
+  const [concentrations, setConcentrations] = useState<MoleFraction[]>([]);
 
 
   // Initialize local state when node changes

@@ -1,12 +1,12 @@
 'use client';
 
-import type { Concentration } from '@/app/types/process';
+import type { MoleFraction } from '@/app/types/process';
 
 type FractionInputProps = {
-  concentration: Concentration;
+  concentration: MoleFraction;
   index: number;
   availableCompounds: string[];
-  onUpdate: (index: number, field: keyof Concentration, value: string | number) => void;
+  onUpdate: (index: number, field: keyof MoleFraction, value: string | number) => void;
   onRemove: (index: number) => void;
 };
 

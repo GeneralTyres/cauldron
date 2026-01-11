@@ -8,7 +8,7 @@
  */
 
 import type { ReactorComponentData } from '@/app/types/process';
-import type { OutletProperties, Concentration, MassBalance, EnergyBalance } from '@/app/types/process';
+import type { OutletProperties, MoleFraction, MassBalance, EnergyBalance } from '@/app/types/process';
 import { getParameterValue, getParameterDefinition } from '@/app/types/parameters';
 import { toSI } from '../../units';
 import type { InletProperties } from '../types';
@@ -99,7 +99,7 @@ export async function calculateReactor(
   }
 
   // Convert molar flows to concentrations: C_i = n_i / V (mol/m³)
-  const inletConcentrations: Concentration[] = [];
+  const inletConcentrations: MoleFraction[] = [];
   const concentrationMap = new Map<string, number>(); // For later use in rate calculation
   
   // Determine unit from first inlet (assume all inlets use same units)
@@ -158,7 +158,7 @@ export async function calculateReactor(
     stoichiometry: reaction.stoichiometry
   } : 'null');
 
-  let outletConcentrations: Concentration[] = [...inletConcentrations];
+  let outletConcentrations: MoleFraction[] = [...inletConcentrations];
   let conversion = 0;
   let outletMolarFlows = new Map<string, number>(); // Initialize outside for balance calculations
   let residenceTime = 0; // Initialize outside for balance calculations
