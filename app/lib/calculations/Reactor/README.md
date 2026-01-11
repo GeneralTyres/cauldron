@@ -4,6 +4,7 @@ This module implements a physically correct CSTR (Continuous Stirred-Tank Reacto
 
 ## Modeling Assumptions
 
+### Steady-State Assumptions
 - **Non-isothermal CSTR**: Temperature is calculated from energy balance (not fixed)
 - **Single CSTR**: Perfect mixing, steady-state operation
 - **Ideal gas**: Volumetric flow calculated using ideal gas law: `V̇ = F_total · R · T / P`
@@ -13,10 +14,40 @@ This module implements a physically correct CSTR (Continuous Stirred-Tank Reacto
 - **Temperature-independent Cp**: Heat capacities assumed constant (approximation)
 - **Constant reaction enthalpy**: `ΔH_rxn ≈ deltaH_ref` (evaluated at reference temperature)
 
+### Dynamic Simulation Assumptions
+- **Fixed reactor volume**: Volume V is FIXED and REQUIRED (not calculated from state)
+- **Fixed pressure**: Pressure P is FIXED (not calculated from state)
+- **Outlet flow from ideal gas law**: `V̇_out = (Σ N_i · R · T) / P`, then `F_i,out = C_i · V̇_out`
+  - Naturally handles empty reactor startup: when `N_total = 0`, `V̇_out = 0` → `F_i,out = 0`
+  - No residence time parameter needed for dynamic simulation
+- **Perfect mixing**: CSTR assumption (well-mixed tank, outlet composition equals reactor composition)
+- **Time-dependent**: Holdup N_i and temperature T vary with time
+- **Thermal properties** (optional):
+  - `thermalMass` (C_wall): Reactor wall + internals heat capacity (J/K), default 0
+  - `heatExchangeUA` (UA): Heat transfer coefficient × area (W/K), default 0
+  - `environmentTemperature` (T_env): Environment/jacket temperature (K), default 300 K
+- **Energy balance includes heat exchange**: `dT/dt = [Ḣ_in - Ḣ_out + Q̇_rxn + Q̇_heat] / (Σ N_i Cp_i + C_wall)`
+
 ## File Structure
 
-### `reactor.ts` - Main Reactor Calculation
-**Purpose**: Main entry point for reactor calculations. Orchestrates the overall reactor calculation flow.
+### `reactor.ts` - Orchestration Module
+**Purpose**: Main entry point and orchestration layer for reactor calculations. Delegates to specialized modules.
+
+**Key Exports**:
+- `calculateReactor()` - Steady-state calculation (re-exported from `reactorSteadyState.ts`)
+- `calculateOutletFlowsFromHoldup()` - Dynamic outlet flow calculation (re-exported from `dynamic/reactorDynamic.ts`)
+- `initializeHoldup()` - Holdup initialization (re-exported from `dynamic/reactorDynamic.ts`)
+- `calculateReactorDerivativesWrapper()` - Derivative wrapper (re-exported from `dynamic/reactorDynamic.ts`)
+- `integrateReactor()` - ODE integration (re-exported from `dynamic/reactorDynamic.ts`)
+- `calculateMolarFlows()` - Shared utility (re-exported from `reactorUtils.ts`)
+
+**Types**:
+- `ReactorOutletProperties` - Extended outlet properties with conversion and balances
+
+---
+
+### `reactorSteadyState.ts` - Steady-State Calculations
+**Purpose**: Handles steady-state CSTR calculations including material/energy balances and conversion.
 
 **Key Functions**:
 - `calculateReactor()` - Main async function that calculates reactor outlet properties
@@ -27,7 +58,86 @@ This module implements a physically correct CSTR (Continuous Stirred-Tank Reacto
   - Computes outlet concentrations and molar flows
   - Returns `ReactorOutletProperties` including conversion
 
-**Key Internal Functions**:
+**Dependencies**: Uses `reactionRate`, `cstrSolver`, `reactorHelpers`, `reactorUtils`
+
+---
+
+### `dynamic/` - Dynamic Simulation Module
+**Purpose**: Handles time-dependent reactor simulation including holdup tracking, ODE integration, and time derivatives.
+
+**Location**: `app/lib/calculations/Reactor/dynamic/`
+
+**Files**:
+- `reactorDynamic.ts` - Main dynamic simulation orchestration
+- `reactorDerivatives.ts` - ODE derivative calculations
+- `README.md` - Detailed algorithm documentation and debugging guide
+
+**Key Functions** (from `reactorDynamic.ts`):
+- `calculateOutletFlowsFromHoldup(holdup, volume, temperature, pressure)` - Calculates outlet molar flows from holdup using ideal gas law
+  - Returns: `{ outletFlows: Map<string, number>, volumetricFlowOut: number }`
+  - Formula: `V̇_out = (Σ N_i · R · T) / P`, then `F_i,out = C_i · V̇_out = (N_i / V) · V̇_out`
+  - Handles empty reactor naturally: `N_total = 0` → `V̇_out = 0` → `F_i,out = 0`
+  
+- `applyReactorConstraints(state, speciesList, minTemperature, maxTemperature)` - Applies physical constraints to state vector
+  - Enforces non-negative holdup: `N_i ≥ 0` for all species
+  - Enforces temperature bounds: `T_min ≤ T ≤ T_max`
+  - Returns constrained state vector
+  - Used after each integration step to maintain physical validity
+  
+- `initializeHoldup()` - Initializes reactor holdup from initial conditions
+  - Modes: `'empty'`, `'prefilled'`, `'steady-state'`
+  - Empty: N_i(0) = C_i,inlet · V (inlet composition), T(0) = T_inlet, P(0) = P_inlet
+    - Initializes with inlet composition to avoid discontinuity and numerical issues
+  - Prefilled: N_i(0) = N_i,initial, T(0) = T_initial
+  - Steady-state: Uses `relaxToSteadyState()` for dynamic relaxation to steady-state
+  
+- `relaxToSteadyState()` - Relaxes reactor to steady-state using dynamic simulation with damping
+  - Runs dynamic simulation with damping factor (default 0.1)
+  - Detects steady-state using derivative norm tolerance (`STEADY_STATE_TOLERANCE = 1e-6`)
+  - Requires persistence (`STEADY_STATE_PERSISTENCE = 10` consecutive steps)
+  - Applies constraints after each step via `applyReactorConstraints()`
+  - Returns final holdup and temperature after relaxation
+  - Falls back to empty mode if relaxation fails
+  
+- `calculateReactorDerivativesWrapper()` - Wrapper that validates volume and prepares data for derivative calculation
+  - Validates volume parameter (required)
+  - Validates thermal properties (thermalMass, heatExchangeUA, environmentTemperature)
+  - Gets current holdup from reactor data
+  - Calls `reactorDerivatives.calculateReactorDerivatives()`
+  
+- `integrateReactor()` - Integrates reactor forward in time using RK4 ODE solver
+  - Validates volume parameter (required)
+  - Initializes holdup if needed
+  - Creates derivative function closure
+  - Integrates using fixed-step RK4 from `math/odeSolver`
+  - Returns time series: `{ t: number[], holdup: Map<string, number>[], temperature: number[] }`
+
+**Key Functions** (from `reactorDerivatives.ts`):
+- `calculateReactorDerivatives()` - Calculates time derivatives for ODE system
+  - Material balance: `dN_i/dt = F_i,in - F_i,out + ν_i · r · V`
+  - Energy balance: `dT/dt = [Ḣ_in - Ḣ_out + Q̇_rxn + Q̇_heat] / (Σ N_i Cp_i + C_wall)`
+  - Includes thermal properties: `Q̇_heat = UA · (T_env - T)`, `C_wall = thermalMass`
+  - Clamps temperature derivative: `|dT/dt| ≤ MAX_DT_DT` (100 K/s)
+
+**Dependencies**: 
+- Uses `math/odeSolver.ts` for RK4 integration
+- Uses `reactorUtils.ts` for molar flow calculations
+- Uses `reactorSteadyState.ts` for steady-state initialization
+- Uses `reactionRate.ts` and `constants.ts` from parent directory
+
+**Status**: ✅ Phases 1-3 complete (ODE infrastructure, holdup/state, dynamic calculation)
+**Status**: ✅ Steady-state initialization via dynamic relaxation implemented
+**Status**: ✅ State constraints and thermal properties implemented
+**Planned**: Phases 4-6 (process-wide simulation, UI integration, automatic steady-state detection during simulation)
+
+**Documentation**: See `dynamic/README.md` for detailed algorithm explanation and debugging guide.
+
+---
+
+### `reactorUtils.ts` - Shared Utilities
+**Purpose**: Provides shared utility functions used by both steady-state and dynamic calculations.
+
+**Key Functions**:
 - `calculateMolarFlows()` - Converts inlet mass flows and concentrations (treated as mole fractions) to molar flows (mol/s) per species
   - Uses Option B approach: treats concentrations as relative ratios/mole fractions
   - Calculates mixture MW: `MW_mix = Σ(y_i × MW_i)`
@@ -35,7 +145,7 @@ This module implements a physically correct CSTR (Continuous Stirred-Tank Reacto
   - Calculates species molar flows: `ṅ_i = y_i × ṅ_total`
   - **Single source of truth**: All volumetric flows use ideal gas law (no density-based calculations)
 
-**Dependencies**: Uses all helper modules (`reactionRate`, `cstrSolver`, `reactorHelpers`)
+**Usage**: Called by both `reactorSteadyState.ts` and `reactorDynamic.ts`
 
 ---
 
@@ -192,45 +302,116 @@ This module implements a physically correct CSTR (Continuous Stirred-Tank Reacto
 
 ## Data Flow
 
+### Steady-State Calculation Flow
+
 ```
-reactor.ts (calculateReactor)
-  ├─> Calculate molar flows from inlets
-  ├─> Determine reactor inlet conditions (T_in, P)
-  ├─> reactorHelpers.ts (getResidenceTime)
-  │   └─> Get or calculate residence time
-  ├─> cstrSolver.ts (findLimitingReagent)
-  │   └─> Identify limiting reagent (from molar flows)
-  └─> cstrSolver.ts (solveCSTRCoupled)
-      ├─> Iteratively solve material and energy balances simultaneously (extent-based)
-      ├─> Initialize: ξ = 0, T = T_in
-      ├─> [Each iteration:]
-      │   ├─> Update F_i,out = F_i,in + ν_i · ξ
-      │   ├─> Compute V̇ = F_total · R · T / P
-      │   ├─> Compute C_i = max(F_i,out / V̇, 1e-6)
-      │   ├─> reactionRate.ts (getReactionKinetics) [called once]
-      │   ├─> reactionRate.ts (calculateArrheniusRateConstant) [called each iteration]
-      │   ├─> reactionRate.ts (calculateReactionRate) [dispatcher, called each iteration]
-      │   │   └─> [Mode dispatch based on reaction.kineticsMode]
-      │   │       ├─> irreversible → kineticRate.ts (calculateKineticRate)
-      │   │       │   └─> calculateKineticDrivingForce → Π(C_i^order_i)
-      │   │       └─> reversible → equilibriumRate.ts (calculateEquilibriumRate)
-      │   │           ├─> calculateEquilibriumConstant
-      │   │           │   └─> van't Hoff: lnKeq(T) = lnKeq_ref - (ΔH°/R)*(1/T - 1/Tref)
-      │   │           └─> calculateEquilibriumDrivingForce
-      │   │               └─> Π(C_reactants^order) - Π(C_products^order) / Keq(T)
-      │   ├─> Calculate ξ_calc = r · V
-      │   ├─> Limit progress: |Δξ| ≤ 0.05 * max(|ξ|, ξ_scale)
-      │   ├─> Relax extent: ξ_new = ξ_old + α · clamped(Δξ)
-      │   ├─> Rebuild F_i,out using relaxed ξ
-      │   ├─> cstrSolver.ts (solveEnergyBalance) [called each iteration]
-      │   ├─> Relax temperature: T_new = T_old + β · (T_calc - T_old)
-      │   └─> Check convergence: |Δξ| < tol_ξ AND |ΔT| < tol_T
-      └─> Returns: { conversion = ξ · |ν_LR| / F_LR,in, outletTemperature }
+reactor.ts (orchestration)
+  └─> reactorSteadyState.ts (calculateReactor)
+      ├─> reactorUtils.ts (calculateMolarFlows)
+      │   └─> Calculate molar flows from inlets
+      ├─> Determine reactor inlet conditions (T_in, P)
+      ├─> reactorHelpers.ts (getResidenceTime)
+      │   └─> Get or calculate residence time
+      ├─> cstrSolver.ts (findLimitingReagent)
+      │   └─> Identify limiting reagent (from molar flows)
+      └─> cstrSolver.ts (solveCSTRCoupled)
+          ├─> Iteratively solve material and energy balances simultaneously (extent-based)
+          ├─> Initialize: ξ = 0, T = T_in
+          ├─> [Each iteration:]
+          │   ├─> Update F_i,out = F_i,in + ν_i · ξ
+          │   ├─> Compute V̇ = F_total · R · T / P
+          │   ├─> Compute C_i = max(F_i,out / V̇, 1e-6)
+          │   ├─> reactionRate.ts (getReactionKinetics) [called once]
+          │   ├─> reactionRate.ts (calculateArrheniusRateConstant) [called each iteration]
+          │   ├─> reactionRate.ts (calculateReactionRate) [dispatcher, called each iteration]
+          │   │   └─> [Mode dispatch based on reaction.kineticsMode]
+          │   │       ├─> irreversible → kineticRate.ts (calculateKineticRate)
+          │   │       │   └─> calculateKineticDrivingForce → Π(C_i^order_i)
+          │   │       └─> reversible → equilibriumRate.ts (calculateEquilibriumRate)
+          │   │           ├─> calculateEquilibriumConstant
+          │   │           │   └─> van't Hoff: lnKeq(T) = lnKeq_ref - (ΔH°/R)*(1/T - 1/Tref)
+          │   │           └─> calculateEquilibriumDrivingForce
+          │   │               └─> Π(C_reactants^order) - Π(C_products^order) / Keq(T)
+          │   ├─> Calculate ξ_calc = r · V
+          │   ├─> Limit progress: |Δξ| ≤ 0.05 * max(|ξ|, ξ_scale)
+          │   ├─> Relax extent: ξ_new = ξ_old + α · clamped(Δξ)
+          │   ├─> Rebuild F_i,out using relaxed ξ
+          │   ├─> cstrSolver.ts (solveEnergyBalance) [called each iteration]
+          │   ├─> Relax temperature: T_new = T_old + β · (T_calc - T_old)
+          │   └─> Check convergence: |Δξ| < tol_ξ AND |ΔT| < tol_T
+          └─> Returns: { conversion = ξ · |ν_LR| / F_LR,in, outletTemperature }
 ```
+
+### Dynamic Simulation Flow
+
+```
+reactor.ts (orchestration)
+  └─> dynamic/reactorDynamic.ts (integrateReactor)
+      ├─> Validate volume parameter (required)
+      ├─> initializeHoldup() [if not already initialized]
+      │   ├─> reactorUtils.ts (calculateMolarFlows)
+      │   └─> reactorSteadyState.ts (calculateReactor) [for steady-state mode]
+      ├─> Build initial state vector: [N₁, N₂, ..., Nₙ, T]
+      ├─> Pre-load data (compounds, reactions, inlet conditions)
+      ├─> Create derivative function closure
+      │   └─> dynamic/reactorDerivatives.ts (calculateReactorDerivatives)
+      │       ├─> Calculate concentrations: C_i = N_i / V
+      │       ├─> Calculate outlet volumetric flow: V̇_out = (Σ N_i · R · T) / P
+      │       ├─> Calculate outlet molar flows: F_i,out = C_i · V̇_out
+      │       ├─> Calculate reaction rate: r = k(T) · drivingForce(C)
+      │       ├─> Material balance: dN_i/dt = F_i,in - F_i,out + ν_i · r · V
+      │       └─> Energy balance: dT/dt = [Ḣ_in - Ḣ_out + Q̇_rxn + Q̇_heat] / (Σ N_i Cp_i + C_wall)
+      └─> math/odeSolver.ts (integrateRK4)
+          └─> Fixed-step RK4 integration
+              └─> Returns: { t: number[], holdup: Map<string, number>[], temperature: number[] }
+```
+
+## Dynamic Simulation Implementation Status
+
+### ✅ Completed (Phases 1-3)
+
+**Phase 1: Core ODE Infrastructure**
+- Fixed-step RK4 ODE solver (`math/odeSolver.ts`)
+- Derivative calculation extraction (`dynamic/reactorDerivatives.ts`)
+- Web Worker infrastructure (`math/odeWorker.ts`, `math/odeWorkerWrapper.ts`) with main-thread fallback
+
+**Phase 2: Reactor Holdup and State**
+- Extended `ReactorComponentData` type with `holdup` and `initialConditions` fields
+- Outlet flow coupling: `calculateOutletFlowsFromHoldup()` (in `dynamic/reactorDynamic.ts`)
+- Holdup initialization: `initializeHoldup()` with three modes (empty, prefilled, steady-state)
+
+**Phase 3: Dynamic Calculation Function**
+- Derivative wrapper: `calculateReactorDerivativesWrapper()` (in `dynamic/reactorDynamic.ts`)
+- Integration function: `integrateReactor()` (in `dynamic/reactorDynamic.ts`)
+- Volume parameter validation (required and enforced)
+
+### 🔄 Planned (Phases 4-6)
+
+**Phase 4: Process-Wide Dynamic Simulation**
+- Extend to multiple reactors
+- Handle process topology and state propagation
+- Subscription system for state updates
+
+**Phase 5: UI Integration**
+- Simulation controls (start/pause/resume/stop)
+- Real-time node updates via subscription
+- Time-series graph visualization
+
+**Phase 6: Steady-State Detection**
+- Automatic steady-state detection with hysteresis
+- User feedback and notifications
+- Performance optimizations
 
 ## Key Design Principles
 
-1. **Extent-of-Reaction Formulation**: Core iteration uses extent ξ (mol/s) as primary variable
+1. **Separation of Concerns**: 
+   - `reactor.ts` - Orchestration layer (thin, delegates to modules)
+   - `reactorSteadyState.ts` - Steady-state calculations
+   - `dynamic/reactorDynamic.ts` - Dynamic simulation orchestration
+   - `dynamic/reactorDerivatives.ts` - ODE derivative calculations
+   - `reactorUtils.ts` - Shared utilities
+
+2. **Extent-of-Reaction Formulation**: Core iteration uses extent ξ (mol/s) as primary variable
    - Material balance: `F_i,out = F_i,in + ν_i · ξ`
    - Conversion is derived: `X = ξ · |ν_LR| / F_LR,in` (not iterated directly)
    - Required for gas-phase reactions with changing total moles (e.g., Haber-Bosch)
@@ -252,6 +433,8 @@ reactor.ts (calculateReactor)
 7. **Separation of Concerns**: Each module has a single, focused responsibility
    - Rate calculations split by mode: `kineticRate.ts` (irreversible), `equilibriumRate.ts` (reversible)
    - `reactionRate.ts` serves as dispatcher interface
+   - Steady-state and dynamic calculations separated into dedicated modules
+   - Shared utilities extracted to avoid duplication
 8. **Required Fields**: 
    - All reactions: `k0` (pre-exponential factor)
    - Reversible mode: `Keq_ref`, `deltaH_ref`, `T_ref_Keq` (or `T_ref`)
@@ -338,3 +521,18 @@ Now:
 - **Equilibrium Constant**: Uses corrected van't Hoff equation: `lnKeq(T) = lnKeq_ref - (ΔH° / R) * (1/T - 1/T_ref)`
   - Keq clamped to [1e-20, 1e+20] for numerical stability
   - Temperature clamped to minimum 250K before Keq calculation
+- **Dynamic Simulation** (see `dynamic/README.md` for detailed documentation):
+  - Volume parameter is REQUIRED and ENFORCED (throws error if missing)
+  - Volume V is FIXED throughout simulation (not calculated from state)
+  - Pressure P is FIXED throughout simulation (not calculated from state)
+  - Outlet flow from ideal gas law: `V̇_out = (Σ N_i · R · T) / P`, then `F_i,out = C_i · V̇_out`
+  - Empty reactor startup: When `N_total = 0`, `V̇_out = 0` → all `F_i,out = 0` (no special handling needed)
+  - No residence time parameter needed - outlet flow determined by reactor state
+  - State vector: `[N₁, N₂, ..., Nₙ, T]` where Nᵢ are moles in reactor
+  - Derivative vector: `[dN₁/dt, dN₂/dt, ..., dNₙ/dt, dT/dt]`
+  - Fixed-step RK4 integration with constraint application (adaptive/stiff solvers deferred to future phases)
+  - ODE system: Material balance `dN_i/dt = F_i,in - F_i,out + ν_i · r · V` and energy balance `dT/dt = [Ḣ_in - Ḣ_out + Q̇_rxn + Q̇_heat] / (Σ N_i Cp_i + C_wall)`
+  - Thermal properties: `thermalMass` (C_wall, J/K), `heatExchangeUA` (UA, W/K), `environmentTemperature` (T_env, K)
+  - State constraints: `applyReactorConstraints()` enforces `N_i ≥ 0` and `T_min ≤ T ≤ T_max`
+  - Steady-state initialization: `relaxToSteadyState()` uses dynamic relaxation with damping and steady-state detection
+  - Steady-state detection: Uses derivative norm tolerance (`STEADY_STATE_TOLERANCE = 1e-6`) and persistence (`STEADY_STATE_PERSISTENCE = 10`)

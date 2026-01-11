@@ -38,7 +38,7 @@ export function debugLog(message: string, ...args: any[]) {
     : message;
   
   // Always log to browser console
-  console.log(message, ...args);
+  // console.log(message, ...args);
   
   // Accumulate for later printing
   logBuffer.push({ message: fullMessage, level: 'log' });

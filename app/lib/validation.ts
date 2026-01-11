@@ -166,35 +166,34 @@ export function validateProcess(
       }
     }
 
-    // For reactor nodes, check if either volume or residenceTime is set
+    // For reactor nodes, volume is required
     if (node.data.componentType === 'reactor') {
       const volumeParam = getParameterValue(node.data, 'volume');
       const residenceTimeParam = getParameterValue(node.data, 'residenceTime');
       
-      if (!volumeParam && !residenceTimeParam) {
-        parameterErrors.push('Either volume or residenceTime parameter must be set for reactor components');
+      // Volume is always required for dynamic simulation
+      if (!volumeParam) {
+        parameterErrors.push('Volume parameter must be set for reactor components');
         hasParameterErrors = true;
       } else {
-        // If volume is set, check it's valid
-        if (volumeParam) {
-          const volumeDef = getParameterDefinition('volume');
-          const volumeSI = toSI(volumeParam, volumeDef.siUnit);
-          const volumeValue = volumeSI.value ?? 0;
-          if (volumeValue <= 0) {
-            parameterErrors.push('Volume parameter must be greater than zero');
-            hasParameterErrors = true;
-          }
+        // Check volume is valid
+        const volumeDef = getParameterDefinition('volume');
+        const volumeSI = toSI(volumeParam, volumeDef.siUnit);
+        const volumeValue = volumeSI.value ?? 0;
+        if (volumeValue <= 0) {
+          parameterErrors.push('Volume parameter must be greater than zero');
+          hasParameterErrors = true;
         }
-        
-        // If residenceTime is set, check it's valid
-        if (residenceTimeParam) {
-          const residenceTimeDef = getParameterDefinition('residenceTime');
-          const residenceTimeSI = toSI(residenceTimeParam, residenceTimeDef.siUnit);
-          const residenceTimeValue = residenceTimeSI.value ?? 0;
-          if (residenceTimeValue <= 0) {
-            parameterErrors.push('ResidenceTime parameter must be greater than zero');
-            hasParameterErrors = true;
-          }
+      }
+      
+      // If residenceTime is set, check it's valid (used by steady-state CSTR solver)
+      if (residenceTimeParam) {
+        const residenceTimeDef = getParameterDefinition('residenceTime');
+        const residenceTimeSI = toSI(residenceTimeParam, residenceTimeDef.siUnit);
+        const residenceTimeValue = residenceTimeSI.value ?? 0;
+        if (residenceTimeValue <= 0) {
+          parameterErrors.push('ResidenceTime parameter must be greater than zero');
+          hasParameterErrors = true;
         }
       }
     }

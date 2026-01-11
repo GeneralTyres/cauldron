@@ -1,6 +1,109 @@
 import type { ProcessNode, ProcessEdge } from '@/app/types/process';
 
 /**
+ * Detect cycles in process topology
+ * 
+ * @param nodes - Array of process nodes
+ * @param edges - Array of process edges
+ * @returns Object with hasCycles flag and list of cycle paths
+ */
+export function detectCycles(
+  nodes: ProcessNode[],
+  edges: ProcessEdge[]
+): { hasCycles: boolean; cycles: string[][] } {
+  // Build directed graph: nodeId → Set of nodeIds it depends on (via edges)
+  const graph = new Map<string, Set<string>>();
+  const nodeIds = new Set(nodes.map(n => n.id));
+  
+  // Initialize graph
+  for (const node of nodes) {
+    graph.set(node.id, new Set());
+  }
+  
+  // Build edge map: inlet port ID → source outlet port ID
+  const inletToOutletMap = new Map<string, string>();
+  const outletToNodeMap = new Map<string, ProcessNode>();
+  
+  for (const node of nodes) {
+    for (const outlet of node.data.outlets) {
+      outletToNodeMap.set(outlet.id, node);
+    }
+  }
+  
+  for (const edge of edges) {
+    if (edge.data?.fromPortId && edge.data?.toPortId) {
+      inletToOutletMap.set(edge.data.toPortId, edge.data.fromPortId);
+    }
+  }
+  
+  // Build graph edges: for each node, find nodes it depends on
+  for (const node of nodes) {
+    const dependencies = graph.get(node.id)!;
+    for (const inlet of node.data.inlets) {
+      const sourceOutletId = inletToOutletMap.get(inlet.id);
+      if (sourceOutletId) {
+        const sourceNode = outletToNodeMap.get(sourceOutletId);
+        if (sourceNode) {
+          dependencies.add(sourceNode.id);
+        }
+      }
+    }
+  }
+  
+  // DFS to detect cycles
+  const cycles: string[][] = [];
+  const visited = new Set<string>();
+  const recStack = new Set<string>();
+  const path: string[] = [];
+  
+  function dfs(nodeId: string): boolean {
+    if (recStack.has(nodeId)) {
+      // Found a cycle - extract cycle path
+      const cycleStart = path.indexOf(nodeId);
+      if (cycleStart >= 0) {
+        const cycle = path.slice(cycleStart).concat(nodeId);
+        cycles.push(cycle);
+        return true;
+      }
+      return false;
+    }
+    
+    if (visited.has(nodeId)) {
+      return false;
+    }
+    
+    visited.add(nodeId);
+    recStack.add(nodeId);
+    path.push(nodeId);
+    
+    const dependencies = graph.get(nodeId);
+    if (dependencies) {
+      for (const depId of dependencies) {
+        if (dfs(depId)) {
+          return true;
+        }
+      }
+    }
+    
+    recStack.delete(nodeId);
+    path.pop();
+    return false;
+  }
+  
+  // Check all nodes for cycles
+  for (const nodeId of nodeIds) {
+    if (!visited.has(nodeId)) {
+      dfs(nodeId);
+    }
+  }
+  
+  return {
+    hasCycles: cycles.length > 0,
+    cycles,
+  };
+}
+
+/**
  * Topologically sort nodes from sources (feeds) to sinks (outlets)
  * Ensures dependencies are calculated before dependent nodes
  * 
@@ -12,6 +115,16 @@ import type { ProcessNode, ProcessEdge } from '@/app/types/process';
  * @returns Topologically sorted array of nodes
  */
 export function topologicalSort(nodes: ProcessNode[], edges: ProcessEdge[]): ProcessNode[] {
+  // Detect cycles first
+  const cycleResult = detectCycles(nodes, edges);
+  if (cycleResult.hasCycles) {
+    const cyclePaths = cycleResult.cycles.map(cycle => cycle.join(' → ')).join('; ');
+    throw new Error(
+      `Cycles detected in process topology. Current implementation does not support recycle loops.\n` +
+      `Cycles: ${cyclePaths}\n` +
+      `Please remove cycles from your process topology.`
+    );
+  }
   // Build maps for dependency tracking
   const nodeMap = new Map<string, ProcessNode>();
   for (const node of nodes) {

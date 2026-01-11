@@ -7,16 +7,21 @@ import { calculateReactor } from './calculations/Reactor/reactor';
 import { calculateOutlet } from './calculations/outlet';
 import type { InletProperties } from './calculations/types';
 import { printDebugLogs, clearDebugLogs } from './debugLogger';
+import { buildTopologyMaps } from './topologyUtils';
+
+// Re-export simulation controller types and functions
+export { startDynamicSimulation, type SimulationController } from './simulationController';
+export type { SimulationState } from './simulationState';
 
 /**
  * Calculate process outlet properties
  * 
- * This is a stub implementation that returns zeros for all outlet properties.
- * Future implementations will use node parameters and topology to calculate
- * actual outlet values.
+ * This function performs steady-state calculation of the entire process,
+ * computing outlet properties for each node based on component type and
+ * inlet connections.
  * 
  * @param nodes - Array of process nodes with component data
- * @param edges - Array of process edges (currently ignored in stub)
+ * @param edges - Array of process edges connecting nodes
  * @returns Calculation result mapping node IDs to calculated outlet properties
  */
 export async function calculateProcess(
@@ -31,28 +36,8 @@ export async function calculateProcess(
   // Topologically sort nodes to ensure dependencies are calculated first
   const sortedNodes = topologicalSort(nodes, edges);
   
-  // Build maps for efficient lookup
-  const nodeMap = new Map<string, ProcessNode>();
-  for (const node of nodes) {
-    nodeMap.set(node.id, node);
-  }
-  
-  // Map from inlet port ID to source outlet port ID
-  const inletToOutletMap = new Map<string, string>();
-  // Map from outlet port ID to node ID
-  const outletToNodeMap = new Map<string, ProcessNode>();
-  
-  for (const edge of edges) {
-    if (edge.data?.fromPortId && edge.data?.toPortId) {
-      inletToOutletMap.set(edge.data.toPortId, edge.data.fromPortId);
-    }
-  }
-  
-  for (const node of nodes) {
-    for (const outlet of node.data.outlets) {
-      outletToNodeMap.set(outlet.id, node);
-    }
-  }
+  // Build topology maps for efficient lookup
+  const { inletToOutletMap, outletToNodeMap } = buildTopologyMaps(nodes, edges);
   
   // Calculate outlet properties for each node in topological order
   for (const node of sortedNodes) {

@@ -26,12 +26,18 @@ export type Port = {
 
 /**
  * Outlet properties calculated by the solver
+ * 
+ * Units:
+ * - temperature: K
+ * - pressure: Pa
+ * - flow: kg/s (mass flow) - converted from molar for UI display
+ * - concentrations: mole fractions (dimensionless)
  */
 export type OutletProperties = {
-  temperature: number;
-  pressure: number;
-  flow: number;
-  concentrations: Concentration[];
+  temperature: number; // K
+  pressure: number; // Pa
+  flow: number; // kg/s (mass flow) - converted from molar for UI
+  concentrations: Concentration[]; // mole fractions
 };
 
 /**
@@ -91,6 +97,21 @@ export type FeedComponentData = BaseComponentData & {
 
 export type ReactorComponentData = BaseComponentData & {
   componentType: 'reactor';
+  // Dynamic simulation state
+  holdup?: {
+    species: Record<string, number>; // species → moles in reactor (mol)
+    temperature: number; // Reactor temperature (K)
+    time: number; // Current simulation time (s)
+  };
+  initialConditions?: {
+    mode: 'empty' | 'prefilled' | 'steady-state';
+    holdup?: Record<string, number>; // For 'prefilled' mode
+    temperature?: number; // Initial temperature (K)
+  };
+  // Thermal properties for energy balance stability
+  thermalMass?: number; // Reactor wall + internals heat capacity (J/K), default 0
+  heatExchangeUA?: number; // Heat transfer coefficient × area (W/K), default 0
+  environmentTemperature?: number; // Environment/jacket temperature (K), default 300
 };
 
 export type OutletComponentData = BaseComponentData & {

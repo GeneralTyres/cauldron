@@ -1,19 +1,43 @@
 'use client';
 
 import { Position, NodeProps } from '@xyflow/react';
-import { useMemo } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import type { ProcessNode as ProcessNodeType } from '../types/process';
 import { PortHandle } from './PortHandle';
 import type { NodeValidation } from '../lib/validation';
+import { simulationSubscription, type NodeState } from '../lib/simulationSubscription';
 
 type ProcessNodeProps = NodeProps<ProcessNodeType> & {
   validation?: NodeValidation | null;
   onSettingsClick?: () => void;
   onResultsClick?: () => void;
+  onDynamicSimulationClick?: () => void;
+  isSimulationRunning?: boolean;
 };
 
-export function ProcessNode({ data, selected, validation, onSettingsClick, onResultsClick }: ProcessNodeProps) {
+export function ProcessNode({ data, selected, validation, onSettingsClick, onResultsClick, onDynamicSimulationClick, isSimulationRunning }: ProcessNodeProps) {
   const componentTypeLabel = data.componentType.charAt(0).toUpperCase() + data.componentType.slice(1);
+
+  // Simulation state (for dynamic simulation)
+  const [simulationState, setSimulationState] = useState<{
+    temperature: number;
+    componentFractions: Array<{ substance: string; value: number; unit: string }>;
+  } | null>(null);
+
+  // Subscribe to simulation updates
+  useEffect(() => {
+    const unsubscribe = simulationSubscription.subscribe(
+      data.id,
+      (nodeState: NodeState) => {
+        // Update local state with temperature and component fractions
+        setSimulationState({
+          temperature: nodeState.temperature,
+          componentFractions: nodeState.outletProperties.concentrations || [],
+        });
+      }
+    );
+    return () => unsubscribe();
+  }, [data.id]);
 
   // Get calculated outlet values for display
   const outletValues = useMemo(() => {
@@ -26,6 +50,11 @@ export function ProcessNode({ data, selected, validation, onSettingsClick, onRes
       };
     });
   }, [data.calculated.outlets, data.outlets]);
+
+  // Convert temperature from K to °C
+  const formatTemperature = (kelvin: number): string => {
+    return `${(kelvin - 273.15).toFixed(1)} °C`;
+  };
 
   return (
     <div
@@ -46,33 +75,62 @@ export function ProcessNode({ data, selected, validation, onSettingsClick, onRes
                 ⚠
               </span>
             )}
-          {data.componentType === 'reactor' &&
-            data.calculated.conversion !== undefined &&
-            onResultsClick && (
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onResultsClick();
-                }}
-                className="rounded p-1 text-gray-600 hover:bg-gray-200 hover:text-gray-800 transition-colors"
-                title="View reactor results"
-              >
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  className="h-4 w-4"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                  strokeWidth={2}
+          {data.componentType === 'reactor' && (
+            <>
+              {data.calculated.conversion !== undefined && onResultsClick && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onResultsClick();
+                  }}
+                  className="rounded p-1 text-gray-600 hover:bg-gray-200 hover:text-gray-800 transition-colors"
+                  title="View reactor results"
                 >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-                  />
-                </svg>
-              </button>
-            )}
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    className="h-4 w-4"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
+                    />
+                  </svg>
+                </button>
+              )}
+              {isSimulationRunning && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (onDynamicSimulationClick) {
+                      onDynamicSimulationClick();
+                    }
+                  }}
+                  className="rounded p-1 text-gray-600 hover:bg-gray-200 hover:text-gray-800 transition-colors"
+                  title="View dynamic simulation"
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    className="h-4 w-4"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z"
+                    />
+                  </svg>
+                </button>
+              )}
+            </>
+          )}
           {onSettingsClick && (
             <button
               onClick={(e) => {
@@ -102,11 +160,31 @@ export function ProcessNode({ data, selected, validation, onSettingsClick, onRes
         </div>
       </div>
 
-      {/* Conversion Rate (for reactors) */}
-      {data.componentType === 'reactor' && data.calculated.conversion !== undefined && (
+      {/* Conversion Rate (for reactors - steady-state) */}
+      {data.componentType === 'reactor' && data.calculated.conversion !== undefined && !simulationState && (
         <div className="border-t border-gray-200 bg-blue-50 px-4 py-2">
           <div className="text-xs font-medium text-gray-700">Conversion Rate</div>
           <div className="text-sm text-blue-700">{(data.calculated.conversion * 100).toFixed(2)}%</div>
+        </div>
+      )}
+
+      {/* Simulation State (for reactors - dynamic simulation) */}
+      {data.componentType === 'reactor' && simulationState && (
+        <div className="border-t border-gray-200 bg-green-50 px-4 py-2 transition-all">
+          <div className="text-xs font-medium text-gray-700 mb-1">Simulation State</div>
+          <div className="text-sm text-gray-800">
+            <div className="mb-1">
+              <span className="font-medium">T:</span> {formatTemperature(simulationState.temperature)}
+            </div>
+            {simulationState.componentFractions.length > 0 && (
+              <div className="text-xs">
+                <span className="font-medium">y:</span>{' '}
+                {simulationState.componentFractions
+                  .map((c) => `${c.substance}=${c.value.toFixed(3)}`)
+                  .join(', ')}
+              </div>
+            )}
+          </div>
         </div>
       )}
 

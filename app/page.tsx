@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useState, useRef, useEffect } from 'react';
+import { useCallback, useState, useRef, useEffect, useMemo } from 'react';
 import {
   ReactFlow,
   Background,
@@ -22,7 +22,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 
-import type { ProcessNode, ProcessEdge } from '@/app/types/process';
+import type { ProcessNode, ProcessEdge, ReactorComponentData } from '@/app/types/process';
 import type { BaseComponentData } from '@/app/types/process';
 import { createProcessNode } from '@/app/types/process';
 import { ProcessNode as ProcessNodeComponent } from '@/app/components/ProcessNode';
@@ -30,39 +30,15 @@ import { ComponentPalette } from '@/app/components/ComponentPalette';
 import { SettingsDrawer } from '@/app/components/SettingsDrawer';
 import { ValidationPanel } from '@/app/components/ValidationPanel';
 import { ReactorResultsDialog } from '@/app/components/Reactor/ReactorResultsDialog';
+import { DynamicSimulationDialog } from '@/app/components/Reactor/DynamicSimulationDialog';
 import { LoadProcessDialog } from '@/app/components/LoadProcessDialog';
-import { calculateProcess } from '@/app/lib/calculate';
+import { SimulationControls } from '@/app/components/SimulationControls';
+import { calculateProcess, startDynamicSimulation, type SimulationController } from '@/app/lib/calculate';
 import { validateProcess, logValidationWarnings, type ProcessValidation } from '@/app/lib/validation';
 import { saveProcess, loadProcess } from '@/app/lib/processStorage';
+import type { SimulationState } from '@/app/lib/simulationState';
 
-// Create node types with validation context and settings handler
-const createNodeTypes = (
-  validation: ProcessValidation | null,
-  onNodeSettingsClick: (nodeId: string) => void,
-  onNodeResultsClick?: (nodeId: string) => void
-) => {
-  const validationMap = new Map<string, import('@/app/lib/validation').NodeValidation>();
-  if (validation) {
-    for (const nodeValidation of validation.nodes) {
-      validationMap.set(nodeValidation.nodeId, nodeValidation);
-    }
-  }
-
-  return {
-    process: (props: NodeProps<ProcessNode>) => (
-      <ProcessNodeComponent
-        {...props}
-        validation={validationMap.get(props.id) ?? null}
-        onSettingsClick={() => onNodeSettingsClick(props.id)}
-        onResultsClick={
-          props.data.componentType === 'reactor' && onNodeResultsClick
-            ? () => onNodeResultsClick(props.id)
-            : undefined
-        }
-      />
-    ),
-  };
-};
+// Note: createNodeTypes is now defined inside the component and memoized
 
 export default function Home() {
   const [nodes, setNodes] = useState<ProcessNode[]>([]);
@@ -71,11 +47,27 @@ export default function Home() {
   const [reactFlowInstance, setReactFlowInstance] = useState<any>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedReactorNodeId, setSelectedReactorNodeId] = useState<string | null>(null);
+  const [selectedDynamicSimulationNodeId, setSelectedDynamicSimulationNodeId] = useState<string | null>(null);
   const [validation, setValidation] = useState<ProcessValidation | null>(null);
   const [isLoadDialogOpen, setIsLoadDialogOpen] = useState(false);
   const [loadedProcessId, setLoadedProcessId] = useState<string | null>(null);
   const [loadedProcessName, setLoadedProcessName] = useState<string | null>(null);
   const edgeReconnectSuccessful = useRef(true);
+  
+  // Dynamic simulation state - initialize to steady-state, then load from localStorage after mount
+  const [simulationMode, setSimulationMode] = useState<'steady-state' | 'dynamic'>('steady-state');
+  
+  // Load mode from localStorage after mount (client-side only)
+  useEffect(() => {
+    const savedMode = localStorage.getItem('simulationMode');
+    if (savedMode === 'steady-state' || savedMode === 'dynamic') {
+      setSimulationMode(savedMode);
+    }
+  }, []);
+  const [simulationController, setSimulationController] = useState<SimulationController | null>(null);
+  const [currentSimulationTime, setCurrentSimulationTime] = useState(0);
+  const [isSimulationRunning, setIsSimulationRunning] = useState(false);
+  const [isSimulationPaused, setIsSimulationPaused] = useState(false);
 
   // Initialize validation on mount and when nodes/edges change
   useEffect(() => {
@@ -278,6 +270,11 @@ export default function Home() {
     setSelectedReactorNodeId(nodeId);
   }, []);
 
+  // Handle dynamic simulation click
+  const handleDynamicSimulationClick = useCallback((nodeId: string) => {
+    setSelectedDynamicSimulationNodeId(nodeId);
+  }, []);
+
   // Handle node data updates from settings drawer
   const handleNodeUpdate = useCallback(
     (nodeId: string, updates: Partial<BaseComponentData>) => {
@@ -303,7 +300,7 @@ export default function Home() {
     []
   );
 
-  // Handle calculation trigger
+  // Handle calculation trigger (steady-state)
   const handleCalculate = useCallback(async () => {
     // Run validation and log warnings
     const currentValidation = validateProcess(nodes, edges);
@@ -324,6 +321,84 @@ export default function Home() {
       }))
     );
   }, [nodes, edges]);
+
+  // Handle simulation mode change
+  const handleModeChange = useCallback((mode: 'steady-state' | 'dynamic') => {
+    setSimulationMode(mode);
+    // Stop dynamic simulation if switching to steady-state
+    if (mode === 'steady-state' && simulationController) {
+      simulationController.stop();
+      setSimulationController(null);
+      setIsSimulationRunning(false);
+      setIsSimulationPaused(false);
+      setCurrentSimulationTime(0);
+    }
+  }, [simulationController]);
+
+  // Handle dynamic simulation start
+  const handleSimulationStart = useCallback(() => {
+    if (simulationController) {
+      return; // Already running
+    }
+
+    // Run validation
+    const currentValidation = validateProcess(nodes, edges);
+    setValidation(currentValidation);
+    logValidationWarnings(currentValidation);
+
+    if (currentValidation.hasFlowErrors) {
+      return; // Don't start if there are flow errors
+    }
+
+    const controller = startDynamicSimulation(
+      nodes,
+      edges,
+      0, // t0
+      null, // tEnd (indefinite)
+      (state: SimulationState) => {
+        setCurrentSimulationTime(state.time);
+        setIsSimulationRunning(state.isRunning);
+        setIsSimulationPaused(state.isPaused);
+      }
+    );
+
+    setSimulationController(controller);
+    setIsSimulationRunning(true); // Set immediately when starting
+    setIsSimulationPaused(false);
+    controller.start();
+  }, [nodes, edges, simulationController]);
+
+  // Handle simulation pause
+  const handleSimulationPause = useCallback(() => {
+    simulationController?.pause();
+  }, [simulationController]);
+
+  // Handle simulation resume
+  const handleSimulationResume = useCallback(() => {
+    simulationController?.resume();
+  }, [simulationController]);
+
+  // Handle simulation stop
+  const handleSimulationStop = useCallback(() => {
+    if (simulationController) {
+      simulationController.stop();
+      setSimulationController(null);
+      setIsSimulationRunning(false);
+      setIsSimulationPaused(false);
+      setCurrentSimulationTime(0);
+    }
+  }, [simulationController]);
+
+  // Handle simulation reset
+  const handleSimulationReset = useCallback(() => {
+    if (simulationController) {
+      simulationController.stop();
+      setSimulationController(null);
+    }
+    setIsSimulationRunning(false);
+    setIsSimulationPaused(false);
+    setCurrentSimulationTime(0);
+  }, [simulationController]);
 
   // Handle node navigation from validation panel
   const handleNodeNavigation = useCallback(
@@ -373,6 +448,37 @@ export default function Home() {
     setIsLoadDialogOpen(true);
   }, []);
 
+  // Memoize node types to prevent React Flow warning
+  const nodeTypes = useMemo(() => {
+    const validationMap = new Map<string, import('@/app/lib/validation').NodeValidation>();
+    if (validation) {
+      for (const nodeValidation of validation.nodes) {
+        validationMap.set(nodeValidation.nodeId, nodeValidation);
+      }
+    }
+
+    return {
+      process: (props: NodeProps<ProcessNode>) => (
+        <ProcessNodeComponent
+          {...props}
+          validation={validationMap.get(props.id) ?? null}
+          onSettingsClick={() => handleNodeSettingsClick(props.id)}
+          onResultsClick={
+            props.data.componentType === 'reactor' && handleReactorResultsClick
+              ? () => handleReactorResultsClick(props.id)
+              : undefined
+          }
+          onDynamicSimulationClick={
+            props.data.componentType === 'reactor' && handleDynamicSimulationClick
+              ? () => handleDynamicSimulationClick(props.id)
+              : undefined
+          }
+          isSimulationRunning={simulationMode === 'dynamic' ? isSimulationRunning : false}
+        />
+      ),
+    };
+  }, [validation, handleNodeSettingsClick, handleReactorResultsClick, handleDynamicSimulationClick, simulationMode, isSimulationRunning]);
+
   // Handle process loaded from dialog
   const handleProcessLoaded = useCallback(
     (processId: string) => {
@@ -408,26 +514,34 @@ export default function Home() {
     <ReactFlowProvider>
       <div className="relative h-screen w-screen bg-gray-50">
         {/* Action Buttons */}
-        <div className="absolute top-4 right-4 z-10 flex gap-2">
-          <button
-            onClick={handleSaveProcess}
-            className="rounded-lg px-4 py-2 font-semibold text-white shadow-md transition-colors bg-green-600 hover:bg-green-700"
-          >
-            Save Process
-          </button>
-          <button
-            onClick={handleLoadProcess}
-            className="rounded-lg px-4 py-2 font-semibold text-white shadow-md transition-colors bg-purple-600 hover:bg-purple-700"
-          >
-            Load Process
-          </button>
-          <button
-            onClick={handleCalculate}
-            disabled={validation?.hasFlowErrors ?? false}
-            className="rounded-lg px-4 py-2 font-semibold text-white shadow-md transition-colors disabled:bg-gray-400 disabled:cursor-not-allowed bg-blue-600 hover:bg-blue-700"
-          >
-            Calculate
-          </button>
+        <div className="absolute top-4 right-4 z-10 flex flex-col items-end gap-2">
+          <div className="flex gap-2">
+            <button
+              onClick={handleSaveProcess}
+              className="rounded-lg px-4 py-2 font-semibold text-white shadow-md transition-colors bg-green-600 hover:bg-green-700"
+            >
+              Save Process
+            </button>
+            <button
+              onClick={handleLoadProcess}
+              className="rounded-lg px-4 py-2 font-semibold text-white shadow-md transition-colors bg-purple-600 hover:bg-purple-700"
+            >
+              Load Process
+            </button>
+          </div>
+          <SimulationControls
+            mode={simulationMode}
+            onModeChange={handleModeChange}
+            onCalculate={handleCalculate}
+            isRunning={isSimulationRunning}
+            isPaused={isSimulationPaused}
+            currentTime={currentSimulationTime}
+            onStart={handleSimulationStart}
+            onPause={handleSimulationPause}
+            onResume={handleSimulationResume}
+            onStop={handleSimulationStop}
+            onReset={handleSimulationReset}
+          />
         </div>
 
         {/* Component Palette */}
@@ -450,6 +564,18 @@ export default function Home() {
           onClose={() => setSelectedReactorNodeId(null)}
         />
 
+        {/* Dynamic Simulation Dialog */}
+        <DynamicSimulationDialog
+          nodeId={selectedDynamicSimulationNodeId ?? ''}
+          open={!!selectedDynamicSimulationNodeId}
+          onClose={() => setSelectedDynamicSimulationNodeId(null)}
+          nodeData={
+            selectedDynamicSimulationNodeId
+              ? (nodes.find((n) => n.id === selectedDynamicSimulationNodeId)?.data as ReactorComponentData | undefined)
+              : undefined
+          }
+        />
+
         {/* Load Process Dialog */}
         <LoadProcessDialog
           isOpen={isLoadDialogOpen}
@@ -469,7 +595,7 @@ export default function Home() {
             onReconnectStart={onReconnectStart}
             onReconnectEnd={onReconnectEnd}
             onInit={setReactFlowInstance}
-            nodeTypes={createNodeTypes(validation, handleNodeSettingsClick, handleReactorResultsClick)}
+            nodeTypes={nodeTypes}
             fitView
             className="bg-gray-50"
           >
