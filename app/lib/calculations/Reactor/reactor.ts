@@ -29,7 +29,6 @@ export {
   calculateOutletFlowsFromHoldup,
   initializeHoldup,
   calculateReactorDerivativesWrapper,
-  integrateReactor
 } from './dynamic/reactorDynamic';
 
 // Re-export shared utilities

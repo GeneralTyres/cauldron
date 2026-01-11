@@ -182,16 +182,45 @@ export function integrateStepRK4Adaptive(
   try {
     // Single step of size dt
     const stateSingle = integrateStepRK4(derivatives, t, state, dt, constraints);
+
+    for (let i = 0; i < stateSingle.length; i++) {
+      if (!Number.isFinite(stateSingle[i])) {
+        console.error('BAD stateSingle', { i, stateSingle });
+        throw new Error('Non-finite stateSingle');
+      }
+    }
     
     // Two steps of size dt/2
     const stateHalf1 = integrateStepRK4(derivatives, t, state, dt / 2, constraints);
     const stateHalf2 = integrateStepRK4(derivatives, t + dt / 2, stateHalf1, dt / 2, constraints);
+
+    console.log('RK4 COMPARE', {
+      stateSingle,
+      stateHalf2,
+    });
+    
+
+    for (let i = 0; i < stateHalf2.length; i++) {
+      if (!Number.isFinite(stateHalf2[i])) {
+        console.error('BAD stateHalf2', { i, stateHalf2 });
+        throw new Error('Non-finite stateHalf2');
+      }
+    }
     
     // Calculate error estimate: ||state_double - state_single||
     // Use mixed absolute/relative error for better robustness with near-zero states
     let error = 0;
     for (let i = 0; i < state.length; i++) {
       const diff = Math.abs(stateHalf2[i] - stateSingle[i]);
+
+      if (!Number.isFinite(diff)) {
+        console.error('BAD DIFF', {
+          i,
+          stateSingle: stateSingle[i],
+          stateHalf2: stateHalf2[i],
+          diff,
+        });
+      }
       
       // For near-zero states, use absolute error with a minimum scale
       // For larger states, use relative error

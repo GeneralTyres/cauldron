@@ -38,7 +38,6 @@ This module implements a physically correct CSTR (Continuous Stirred-Tank Reacto
 - `calculateOutletFlowsFromHoldup()` - Dynamic outlet flow calculation (re-exported from `dynamic/reactorDynamic.ts`)
 - `initializeHoldup()` - Holdup initialization (re-exported from `dynamic/reactorDynamic.ts`)
 - `calculateReactorDerivativesWrapper()` - Derivative wrapper (re-exported from `dynamic/reactorDynamic.ts`)
-- `integrateReactor()` - ODE integration (re-exported from `dynamic/reactorDynamic.ts`)
 - `calculateMolarFlows()` - Shared utility (re-exported from `reactorUtils.ts`)
 
 **Types**:
@@ -104,13 +103,6 @@ This module implements a physically correct CSTR (Continuous Stirred-Tank Reacto
   - Validates thermal properties (thermalMass, heatExchangeUA, environmentTemperature)
   - Gets current holdup from reactor data
   - Calls `reactorDerivatives.calculateReactorDerivatives()`
-  
-- `integrateReactor()` - Integrates reactor forward in time using RK4 ODE solver
-  - Validates volume parameter (required)
-  - Initializes holdup if needed
-  - Creates derivative function closure
-  - Integrates using fixed-step RK4 from `math/odeSolver`
-  - Returns time series: `{ t: number[], holdup: Map<string, number>[], temperature: number[] }`
 
 **Key Functions** (from `reactorDerivatives.ts`):
 - `calculateReactorDerivatives()` - Calculates time derivatives for ODE system
@@ -346,14 +338,11 @@ reactor.ts (orchestration)
 
 ```
 reactor.ts (orchestration)
-  └─> dynamic/reactorDynamic.ts (integrateReactor)
-      ├─> Validate volume parameter (required)
+  └─> dynamic/reactorDynamic.ts
       ├─> initializeHoldup() [if not already initialized]
       │   ├─> reactorUtils.ts (calculateMolarFlows)
       │   └─> reactorSteadyState.ts (calculateReactor) [for steady-state mode]
-      ├─> Build initial state vector: [N₁, N₂, ..., Nₙ, T]
-      ├─> Pre-load data (compounds, reactions, inlet conditions)
-      ├─> Create derivative function closure
+      ├─> calculateReactorDerivativesWrapper()
       │   └─> dynamic/reactorDerivatives.ts (calculateReactorDerivatives)
       │       ├─> Calculate concentrations: C_i = N_i / V
       │       ├─> Calculate outlet volumetric flow: V̇_out = (Σ N_i · R · T) / P
@@ -361,9 +350,9 @@ reactor.ts (orchestration)
       │       ├─> Calculate reaction rate: r = k(T) · drivingForce(C)
       │       ├─> Material balance: dN_i/dt = F_i,in - F_i,out + ν_i · r · V
       │       └─> Energy balance: dT/dt = [Ḣ_in - Ḣ_out + Q̇_rxn + Q̇_heat] / (Σ N_i Cp_i + C_wall)
-      └─> math/odeSolver.ts (integrateRK4)
-          └─> Fixed-step RK4 integration
-              └─> Returns: { t: number[], holdup: Map<string, number>[], temperature: number[] }
+      └─> reactorUpdater.ts (updateReactor)
+          └─> math/odeSolver.ts (integrateStepRK4Adaptive)
+              └─> Adaptive RK4 integration with constraints
 ```
 
 ## Dynamic Simulation Implementation Status
@@ -382,7 +371,7 @@ reactor.ts (orchestration)
 
 **Phase 3: Dynamic Calculation Function**
 - Derivative wrapper: `calculateReactorDerivativesWrapper()` (in `dynamic/reactorDynamic.ts`)
-- Integration function: `integrateReactor()` (in `dynamic/reactorDynamic.ts`)
+- Step-by-step integration: `updateReactor()` (in `reactorUpdater.ts`) uses `integrateStepRK4Adaptive()`
 - Volume parameter validation (required and enforced)
 
 ### 🔄 Planned (Phases 4-6)

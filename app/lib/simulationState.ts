@@ -80,6 +80,13 @@ export async function initializeSimulationState(
         temperature: outletProperties.temperature,
         outletProperties,
       });
+      // Set a feed node's calculated outlet properties to it's feed
+      node.data.calculated.outlets[node.data.outlets[0].id] = {
+        temperature: outletProperties.temperature,
+        pressure: outletProperties.pressure,
+        flow: outletProperties.flow,
+        concentrations: outletProperties.concentrations,
+      };
     }
   }
 
@@ -88,17 +95,14 @@ export async function initializeSimulationState(
     if (isReactorComponent(node.data)) {
       const reactorData = node.data as ReactorComponentData;
 
-      console.log('node.data.inlets', node.data.inlets);
       // Collect inlet properties from connected sources
       // Prefer nodeStates (from feeds), fallback to calculated properties
       const inletProperties: InletProperties[] = [];
       for (const inlet of node.data.inlets) {
         const sourceOutletId = inletToOutletMap.get(inlet.id);
         if (sourceOutletId) {
-          console.log('sourceOutletId', sourceOutletId);
           const sourceNode = outletToNodeMap.get(sourceOutletId);
           if (sourceNode) {
-            console.log('sourceNode', sourceNode);
             // First try to get from nodeStates (for feeds initialized above)
             const sourceState = nodeStates.get(sourceNode.id);
             if (sourceState) {

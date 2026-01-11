@@ -116,7 +116,6 @@ This document explains the flow of the dynamic simulation from button push to re
 │    - Creates derivativesFn for ODE solver                       │
 │    - Integrates one step:                                       │
 │      └─> integrateStepRK4Adaptive()                            │
-│          (NOT integrateReactor - that's a different function!)  │
 │    - Extracts new holdup and temperature                        │
 │    - Calculates outlet properties from new holdup               │
 │    - Returns: { nodeState, newDtSim }                           │
@@ -151,19 +150,7 @@ This document explains the flow of the dynamic simulation from button push to re
 4. Updating holdup and temperature
 5. Calculating outlet properties
 
-**Uses:** `integrateStepRK4Adaptive` (NOT `integrateReactor`)
-
-### `integrateReactor`
-**Location:** `app/lib/calculations/Reactor/dynamic/reactorDynamic.ts:563`
-
-**Called from:** NOT used in dynamic simulation flow!
-
-**Purpose:** Standalone function for integrating a single reactor over a time range. This is likely used in:
-- ReactorResultsDialog (for plotting time series)
-- DynamicSimulationDialog (for single-reactor simulations)
-- Other analysis tools
-
-**Note:** This is a different function from what's used in the main simulation loop.
+**Uses:** `integrateStepRK4Adaptive`
 
 ## The Problem: Empty Inlet Properties
 

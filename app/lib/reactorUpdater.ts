@@ -142,7 +142,12 @@ export async function updateReactor(
       inletMolarFlows.set(species, 0);
     }
   }
-  
+
+  // CRITICAL: Build ordered species list from inletMolarFlows to match calculateReactorDerivatives expectations
+  // calculateReactorDerivatives iterates through inletMolarFlows.entries() in insertion order,
+  // so the state vector must match this order exactly
+  const orderedSpeciesList = Array.from(inletMolarFlows.keys());
+
   // Get reactor volume (required)
   const volumeParam = getParameterValue(reactorData, 'volume');
   if (!volumeParam) {
@@ -182,8 +187,9 @@ export async function updateReactor(
   }
 
   // Build state vector: [N₁, N₂, ..., Nₙ, T]
+  // IMPORTANT: Must match inletMolarFlows.entries() order for calculateReactorDerivatives
   const stateVector: number[] = [];
-  for (const species of speciesList) {
+  for (const species of orderedSpeciesList) {
     stateVector.push(holdupMap.get(species) || 0);
   }
   stateVector.push(temperature);
@@ -197,23 +203,23 @@ export async function updateReactor(
   
   // Validate mass conservation
   // IMPORTANT: Use the same species list that was used to build derivatives
-  // Derivatives are built from speciesList (which includes inlet + holdup + reaction species)
+  // Derivatives are built from orderedSpeciesList (matching inletMolarFlows.entries() order)
   // So we need to ensure inletMolarFlows and outletMolarFlows match this species list
   const { validateMassConservation } = await import('./calculations/Reactor/dynamic/reactorDerivatives');
   const { MASS_CONSERVATION_TOLERANCE, MASS_CONSERVATION_CRITICAL } = await import('./calculations/Reactor/constants');
   
-  // Build inlet flows map for validation - ensure all species in speciesList are included
+  // Build inlet flows map for validation - use orderedSpeciesList to match derivative calculation
   const inletMolarFlowsForValidation = new Map<string, number>();
-  for (const species of speciesList) {
+  for (const species of orderedSpeciesList) {
     inletMolarFlowsForValidation.set(species, inletMolarFlows.get(species) || 0);
   }
   
   // Calculate outlet flows for validation (using current holdup, not new)
   const { outletFlows: outletMolarFlowsForValidation } = calculateOutletFlowsFromHoldup(holdupMap, volume, temperature, pressure);
   
-  // Ensure outlet flows map includes all species in speciesList
+  // Ensure outlet flows map includes all species in orderedSpeciesList
   const outletMolarFlowsForValidationComplete = new Map<string, number>();
-  for (const species of speciesList) {
+  for (const species of orderedSpeciesList) {
     outletMolarFlowsForValidationComplete.set(species, outletMolarFlowsForValidation.get(species) || 0);
   }
   
@@ -230,7 +236,7 @@ export async function updateReactor(
       
       // Calculate concentrations for validation
       const concentrationsForValidation = new Map<string, number>();
-      for (const species of speciesList) {
+      for (const species of orderedSpeciesList) {
         const moles = holdupMap.get(species) || 0;
         const concentration = volume > 0 ? moles / volume : CONCENTRATION_FLOOR;
         concentrationsForValidation.set(species, Math.max(CONCENTRATION_FLOOR, concentration));
@@ -291,12 +297,13 @@ export async function updateReactor(
   const { applyReactorConstraints } = await import('./calculations/Reactor/dynamic/reactorDynamic');
   const { MIN_TEMPERATURE, MAX_TEMPERATURE } = await import('./calculations/Reactor/constants');
   
-  const constraintsFn = (state: number[]) => applyReactorConstraints(state, speciesList, MIN_TEMPERATURE, MAX_TEMPERATURE);
+  const constraintsFn = (state: number[]) => applyReactorConstraints(state, orderedSpeciesList, MIN_TEMPERATURE, MAX_TEMPERATURE);
   
   // Use adaptive stepping with current dtSim
   // Relax tolerance if dt becomes very small (system might be stiff)
   let effectiveTolerance = config.adaptiveTolerance;
   let dtSim = config.dtSim;
+  console.log('stateVector', stateVector);
   let stepResult = integrateStepRK4Adaptive(
     derivativesFn,
     config.currentTime,
@@ -340,7 +347,7 @@ export async function updateReactor(
       ? `error=${stepResult.error.toExponential(2)}`
       : 'unknown error';
     const stateInfo = stateVector.map((v, i) => 
-      i < speciesList.length ? `${speciesList[i]}=${v.toExponential(2)}` : `T=${v.toFixed(2)}`
+      i < orderedSpeciesList.length ? `${orderedSpeciesList[i]}=${v.toExponential(2)}` : `T=${v.toFixed(2)}`
     ).join(', ');
     
     throw new Error(
@@ -356,9 +363,10 @@ export async function updateReactor(
   const newStateVector = stepResult.state;
 
   // Extract new holdup and temperature (already constrained by applyReactorConstraints)
+  // IMPORTANT: Use orderedSpeciesList to match state vector order
   const newHoldup = new Map<string, number>();
-  for (let i = 0; i < speciesList.length; i++) {
-    newHoldup.set(speciesList[i], newStateVector[i]);
+  for (let i = 0; i < orderedSpeciesList.length; i++) {
+    newHoldup.set(orderedSpeciesList[i], newStateVector[i]);
   }
   const newTemperature = newStateVector[newStateVector.length - 1];
 

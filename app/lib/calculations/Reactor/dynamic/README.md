@@ -139,9 +139,9 @@ dN_i/dt = F_i,in - F_i,out + ν_i · r · V
 - Temperature derivative: `dT/dt = [Ḣ_in - Ḣ_out + Q̇_rxn + Q̇_heat] / (Σ N_i Cp_i + C_wall)`
 - Clamp to prevent numerical instability: `|dT/dt| ≤ MAX_DT_DT` (100 K/s)
 
-### 3. Integration (`integrateReactor`)
+### 3. Integration
 
-The ODE system is integrated using **RK4 (Runge-Kutta 4th order)** method:
+The ODE system is integrated using **adaptive RK4 (Runge-Kutta 4th order)** method via `updateReactor()` in `reactorUpdater.ts`:
 
 **RK4 Algorithm:**
 ```
@@ -155,13 +155,12 @@ y_new = y + (k1 + 2·k2 + 2·k3 + k4) / 6
 Where `f(t, y)` is the derivative function (`calculateReactorDerivatives`).
 
 **Integration Process:**
-1. Validate inputs (volume, time range, time step)
-2. Initialize holdup if not already initialized
-3. Build initial state vector `[N₁, N₂, ..., Nₙ, T]`
-4. Pre-load data (compounds, reactions, inlet conditions)
-5. Create derivative function closure
-6. Integrate step-by-step using RK4
-7. Convert state series to holdup maps and temperature array
+1. Build state vector `[N₁, N₂, ..., Nₙ, T]` from current holdup
+2. Pre-load data (compounds, reactions, inlet conditions)
+3. Create derivative function closure
+4. Integrate one step using adaptive RK4 with constraints
+5. Apply constraints to maintain physical validity
+6. Update holdup and temperature from new state vector
 
 ## File Organization
 
@@ -187,7 +186,6 @@ Main orchestration module for dynamic simulation.
   - Validates volume parameter (required)
   - Validates thermal properties (thermalMass, heatExchangeUA, environmentTemperature)
   - Prepares data for derivative calculation
-- `integrateReactor()`: Integrates reactor forward in time using RK4
 
 **Dependencies:**
 - `reactorDerivatives.ts`: Derivative calculation
@@ -358,41 +356,9 @@ Steady-state is detected using derivative norm:
 
 ## Example Usage
 
-```typescript
-import { integrateReactor } from './reactorDynamic';
+Dynamic simulation is performed via `updateReactor()` in `reactorUpdater.ts`, which is called by the simulation controller for each time step. The function uses adaptive RK4 integration with constraints to maintain physical validity.
 
-// Reactor data with volume parameter
-const reactorData: ReactorComponentData = {
-  // ... component data
-  parameters: {
-    volume: { value: 1.0, unit: 'm³' }
-  }
-};
-
-// Inlet properties
-const inletProperties: InletProperties[] = [
-  {
-    flow: 0.1, // kg/s
-    temperature: 500, // K
-    pressure: 101325, // Pa
-    concentrations: { 'N2': 1, 'H2': 3 }
-  }
-];
-
-// Integrate from t=0 to t=100s with dt=0.1s
-const result = await integrateReactor(
-  reactorData,
-  inletProperties,
-  0,    // t0
-  100,  // tEnd
-  0.1   // dt
-);
-
-// Result contains time series
-console.log(result.t);           // [0, 0.1, 0.2, ..., 100]
-console.log(result.holdup);      // Array of Maps, one per time step
-console.log(result.temperature); // [T(0), T(0.1), ..., T(100)]
-```
+For process-wide simulation, use `startDynamicSimulation()` from `simulationController.ts`, which orchestrates the entire process topology and calls `updateReactor()` for each reactor node.
 
 ## References
 
