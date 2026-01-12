@@ -26,10 +26,12 @@ export { calculateReactor } from './reactorSteadyState';
 
 // Re-export dynamic calculations
 export {
-  calculateOutletFlowsFromHoldup,
   initializeHoldup,
   calculateReactorDerivativesWrapper,
 } from './dynamic/reactorDynamic';
+
+// Re-export helper functions
+export { calculateOutletFlowsFromHoldup } from './reactorHelpers';
 
 // Re-export shared utilities
 export { calculateMolarFlows } from './reactorUtils';

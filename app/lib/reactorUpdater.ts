@@ -5,7 +5,7 @@ import type { SimulationState, NodeState } from './simulationState';
 import { collectInletProperties } from './simulationHelpers';
 import { calculateReactorDerivativesWrapper } from './calculations/Reactor/dynamic/reactorDynamic';
 import { calculateMolarFlows } from './calculations/Reactor/reactorUtils';
-import { calculateOutletFlowsFromHoldup } from './calculations/Reactor/dynamic/reactorDynamic';
+import { calculateOutletFlowsFromHoldup } from './calculations/Reactor/reactorHelpers';
 import { loadCompounds, loadReactions, findReaction } from './csvLoader';
 import { getParameterValue, getParameterDefinition } from '@/app/types/parameters';
 import { toSI } from './units';

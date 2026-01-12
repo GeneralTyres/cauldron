@@ -19,6 +19,7 @@ import type { Reaction, Compound } from '../../../csvLoader';
 import { debugLog } from '../../../debugLogger';
 import { calculateReactionRate, calculateArrheniusRateConstant, getReactionKinetics } from '../reactionRate';
 import { CONCENTRATION_FLOOR, MIN_TEMPERATURE, R_GAS, MASS_CONSERVATION_TOLERANCE } from '../constants';
+import { calculateOutletFlowsFromHoldup } from '../reactorHelpers';
 
 /**
  * Calculate time derivatives for reactor ODE system
@@ -101,16 +102,19 @@ export function calculateReactorDerivatives(
     concentrations.set(species, Math.max(CONCENTRATION_FLOOR, concentration));
   }
   
-  // Calculate total moles in reactor
+  // Calculate outlet flows using shared function
+  const { outletFlows: outletMolarFlows, volumetricFlowOut } = calculateOutletFlowsFromHoldup(
+    holdup,
+    volume,
+    temperature,
+    pressure
+  );
+  
+  // Debug logging for validation
   const N_total = Array.from(holdup.values()).reduce((sum, n) => sum + Math.max(0, n), 0);
   console.log('DEBUG: N_total, temperature, pressure', N_total, temperature, pressure);
-
-  // Calculate outlet volumetric flow from ideal gas law: V̇_out = (N_total · R · T) / P
-  // This naturally handles empty reactor (N_total = 0 → V̇_out = 0 → F_out = 0)
-  const volumetricFlowOut = (N_total * R_GAS * temperature) / pressure; // m³/s
   
-  // Calculate outlet molar flows: F_i,out = C_i · V̇_out = (N_i / V) · V̇_out
-  const outletMolarFlows = new Map<string, number>();
+  // Validate outlet flows for debugging
   for (const [species, moles] of holdup.entries()) {
     if (!Number.isFinite(moles)) {
       console.error('BAD holdup in RK4 stage', {
@@ -120,17 +124,13 @@ export function calculateReactorDerivatives(
         state
       });
     }
-    if (!Number.isFinite(volumetricFlowOut)) {
-      console.error('BAD volumetricFlowOut', {
-        N_total,
-        temperature,
-        pressure
-      });
-    }
-    const N_i = Math.max(0, moles);
-    const C_i = N_i / volume; // mol/m³
-    const outletFlow = C_i * volumetricFlowOut; // mol/s
-    outletMolarFlows.set(species, outletFlow);
+  }
+  if (!Number.isFinite(volumetricFlowOut)) {
+    console.error('BAD volumetricFlowOut', {
+      N_total,
+      temperature,
+      pressure
+    });
   }
   
   // Calculate reaction rate if reaction is available
@@ -171,7 +171,7 @@ export function calculateReactorDerivatives(
   
   // Calculate material balance derivatives: dN_i/dt = F_i,in - F_i,out + ν_i · r · V
   const derivatives: number[] = [];
-  
+  console.log('DEBUG: speciesList', speciesList);
   for (const species of speciesList) {
     const F_in = inletMolarFlows.get(species) || 0;
     const F_out = outletMolarFlows.get(species) || 0;
@@ -213,15 +213,13 @@ export function calculateReactorDerivatives(
   
   // Calculate outlet enthalpy: Ḣ_out = Σ(F_i,out · Cp_i · T)
   let enthalpyOut = 0; // J/s
-  console.log('DEBUG: outletMolarFlows', outletMolarFlows);
   for (const [species, F_out] of outletMolarFlows.entries()) {
     const compound = compounds.get(species);
-    console.log('DEBUG: species, F_out, compound', species, F_out, compound);
     if (compound && compound.Cp !== undefined) {
       enthalpyOut += F_out * compound.Cp * temperature; // (mol/s) * (J/(mol·K)) * K = J/s
     }
   }
-  
+
   // Calculate reaction heat: Q̇_rxn = (-ΔH_rxn) · r · V
   // Note: For exothermic reactions (ΔH < 0), forward rate (r > 0) produces heat (Q̇ > 0)
   //       For endothermic reactions (ΔH > 0), forward rate (r > 0) consumes heat (Q̇ < 0)

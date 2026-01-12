@@ -112,6 +112,7 @@ export type ReactorComponentData = BaseComponentData & {
   thermalMass?: number; // Reactor wall + internals heat capacity (J/K), default 0
   heatExchangeUA?: number; // Heat transfer coefficient × area (W/K), default 0
   environmentTemperature?: number; // Environment/jacket temperature (K), default 300
+  residenceTime?: number; // Residence time (s)
 };
 
 export type OutletComponentData = BaseComponentData & {

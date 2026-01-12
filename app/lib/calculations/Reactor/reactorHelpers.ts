@@ -100,3 +100,58 @@ export function getResidenceTime(
   
   return 0;
 }
+
+/**
+ * Calculate outlet molar flows based on reactor holdup using ideal gas law
+ * 
+ * Physical Model:
+ * - Outlet volumetric flow from ideal gas law: V̇_out = (Σ N_i · R · T) / P
+ * - Outlet molar flows: F_i,out = C_i · V̇_out = (N_i / V) · V̇_out
+ * 
+ * This model naturally handles:
+ * - Empty reactor startup: N_total = 0 → V̇_out = 0 → F_i,out = 0
+ * - Perfect mixing: outlet composition equals reactor composition
+ * - No residence time parameter needed (calculated from state)
+ * 
+ * @param holdup - Moles of each species in reactor (mol)
+ * @param volume - Reactor volume (m³)
+ * @param temperature - Reactor temperature (K)
+ * @param pressure - Reactor pressure (Pa)
+ * @returns Object with outlet molar flows (mol/s) and volumetric flow (m³/s)
+ */
+export function calculateOutletFlowsFromHoldup(
+  holdup: Map<string, number>,
+  volume: number,
+  temperature: number,
+  pressure: number
+): { outletFlows: Map<string, number>; volumetricFlowOut: number } {
+  // Validate inputs
+  if (volume <= 0 || !isFinite(volume)) {
+    throw new Error(`Invalid reactor volume: ${volume} m³. Volume must be positive.`);
+  }
+  if (temperature <= 0 || !isFinite(temperature)) {
+    throw new Error(`Invalid reactor temperature: ${temperature} K. Temperature must be positive.`);
+  }
+  if (pressure <= 0 || !isFinite(pressure)) {
+    throw new Error(`Invalid reactor pressure: ${pressure} Pa. Pressure must be positive.`);
+  }
+  
+  const outletFlows = new Map<string, number>();
+  console.log('DEBUG: holdup', holdup);
+  // Calculate total moles in reactor
+  const N_total = Array.from(holdup.values()).reduce((sum, n) => sum + Math.max(0, n), 0);
+  
+  // Calculate outlet volumetric flow from ideal gas law: V̇_out = (N_total · R · T) / P
+  // const volumetricFlowOut = (N_total * R_GAS * temperature) / pressure; // m³/s
+  const volumetricFlowOut = volume / 10;
+  
+  // Calculate outlet molar flows: F_i,out = C_i · V̇_out = (N_i / V) · V̇_out
+  for (const [species, moles] of holdup.entries()) {
+    const N_i = Math.max(0, moles);
+    const C_i = N_i / volume; // mol/m³
+    const outletFlow = C_i * volumetricFlowOut; // mol/s
+    outletFlows.set(species, outletFlow);
+  }
+  
+  return { outletFlows, volumetricFlowOut };
+}

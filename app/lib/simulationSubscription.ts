@@ -19,6 +19,7 @@ export interface NodeState {
   steadyStateCounter?: number; // Consecutive steps below tolerance
   steadyStateNorm?: number; // Current normalized derivative norm
   isSteadyState?: boolean; // Whether steady-state detected
+  residenceTime?: number; // Residence time (s)
 }
 
 /**

@@ -36,9 +36,9 @@ export function calculateFeed(data: FeedComponentData): OutletProperties {
   }
 
   return {
-    temperature,
-    pressure,
-    flow,
-    concentrations: data.concentrations || [],
+    temperature, // K
+    pressure, // Pa
+    flow, // mol/s
+    concentrations: data.concentrations || [] // mol/m³
   };
 }

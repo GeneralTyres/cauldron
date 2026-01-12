@@ -11,7 +11,7 @@ import { isReactorComponent, isFeedComponent } from '@/app/types/process';
 import { simulationSubscription, type NodeState } from './simulationSubscription';
 import { initializeHoldup } from './calculations/Reactor/dynamic/reactorDynamic';
 import { calculateMolarFlows } from './calculations/Reactor/reactorUtils';
-import { calculateOutletFlowsFromHoldup } from './calculations/Reactor/dynamic/reactorDynamic';
+import { calculateOutletFlowsFromHoldup } from './calculations/Reactor/reactorHelpers';
 import { calculateFeed } from './calculations/feed';
 import { loadCompounds } from './csvLoader';
 import type { InletProperties } from './calculations/types';
